@@ -1,0 +1,526 @@
+--- a/ears/fast.blood
++++ b/ears/fast.blood
+@@ -29,8 +29,6 @@
+ 
+ pub struct Fast {
+     ear: Ear,
+-    to_joint: ears.linear.Linear,
+-    voice: Decoder,
+     pub pieces: Vec<str>,
+ }
+ 
+@@ -398,7 +396,7 @@
+ }
+ 
+ /// The bands of the sound every 10 ms, each brought to mean 0 and variance 1 over the whole piece.
+-fn Ear.sounds(m: Ear, x: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
++pub fn Ear.sounds(m: Ear, x: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+     let n = x.len() / HOP
+     let bins = m.bands.len()
+     let out = Vec.filled<f32>(n * bins, 0.0)
+@@ -439,28 +437,12 @@
+     }
+ }
+ 
+-/// The encoder's rows for the sound (rows of d), and how many.
+-pub fn Ear.hear(m: Ear, sound: [f32]) -> (Vec<f32>, u64) needs { ears.card.Cards, std.tasks.Tasks } {
+-    let d = m.d
+-    let bands = m.sounds(sound)
+-    // WebGPU owns the encoder. The worker reloads the CPU module on failure.
+-    let t = (sound.len() / HOP + DOWN - 1) / DOWN
+-    let rows = Vec.filled<f32>(t * d, 0.0)
+-    let status = Vec.filled<u32>(1, 0)
+-    ears.model.web_gpu(bands, [], mut rows, mut status, 0)
+-    (rows, t)
+-}
+-
+-/// One step of the decoder after piece `id`; gives its part of the joint.
+-fn Decoder.after(s: Decoder, id: u64, mut h: Vec<Vec<f32>>, mut c: Vec<Vec<f32>>) -> Vec<f32> {
+-    let x = if id == s.blank { Vec.filled<f32>(s.dim, 0.0) } else { s.embed.row(id) }
+-    for l in 0..s.ih.len() {
+-        let g = s.ih[l].here(x, 1)
+-        ears.num.add(mut g, s.hh[l].here(h[l], 1))
+-        ears.vad.lstm(mut g, mut h[l], mut c[l])
+-        x = h[l].clone()
+-    }
+-    s.to_joint.here(x, 1)
++// GPU decoders return a count, optional language id, then token ids.
++pub fn decode(bands: [f32], prompt: [u32], most: u64) -> Vec<u32> {
++    let result = Vec.filled<u32>(2 + most, 0)
++    let rows: Vec<f32> = []
++    ears.model.web_gpu(bands, prompt, mut rows, mut result, 0)
++    result
+ }
+ 
+ pub fn best_of(x: [f32]) -> u64 {
+@@ -472,42 +454,11 @@
+ /// The pieces of words said in `sound` (16 kHz), the likeliest one each time.
+ pub fn Fast.hear(m: Fast, sound: [f32]) -> Vec<ears.model.Token> needs { ears.card.Cards, std.tasks.Tasks } {
+     if sound.len() < HOP * DOWN { return Vec.new() }
+-    let (rows, t) = m.ear.hear(sound)
+-    m.written(rows, t)
+-}
+-
+-/// The same, once the encoder made `t` rows of the sound.
+-pub fn Fast.written(m: Fast, rows: [f32], t: u64) -> Vec<ears.model.Token> needs { std.tasks.Tasks } {
++    let frames = (sound.len() / HOP + DOWN - 1) / DOWN
++    let result = decode(m.ear.sounds(sound), [], 2 * frames * MOST)
+     let out: Vec<ears.model.Token> = []
+-    let rows = m.to_joint.apply(rows, t)
+-    let s = m.voice
+-    let j = m.to_joint.n()
+-    let h: Vec<Vec<f32>> = []
+-    let c: Vec<Vec<f32>> = []
+-    for _ in 0..s.ih.len() {
+-        h.push(Vec.filled<f32>(s.dim, 0.0))
+-        c.push(Vec.filled<f32>(s.dim, 0.0))
+-    }
+-    let said = s.after(s.blank, mut h, mut c)
+-    let i: u64 = 0
+-    let still: u64 = 0
+-    while i < t {
+-        let z = rows[i * j..(i + 1) * j].to_vec()
+-        ears.num.add(mut z, said)
+-        relu(mut z)
+-        let y = s.out.apply_one(z)
+-        let id = best_of(y[0..s.blank + 1])
+-        let long = if s.long > 0 { best_of(y[s.blank + 1..]) } else { 0 }
+-        if id != s.blank {
+-            out.push(ears.model.Token { id: id.to_u32(), frame: i, logp: 0.0 })
+-            said = s.after(id, mut h, mut c)
+-        } else if long == 0 { long = 1 }
+-        still = if long == 0 { still + 1 } else { 0 }
+-        if still >= MOST {
+-            long = 1
+-            still = 0
+-        }
+-        i += long
++    for i in 0..result[0].to_u64() {
++        out.push(ears.model.Token { id: result[2 + 2 * i], frame: result[3 + 2 * i].to_u64(), logp: 0.0 })
+     }
+     out
+ }
+@@ -648,39 +599,10 @@
+     let head = g.word("stt.parakeet.head_kind", "")
+     if head != "tdt" && head != "rnnt" { fail ears.tensors.Wrong { why: "model file: not a transducer known here" } }
+     let ear = Ear.load(g, b, "stt.parakeet.encoder")?
+-    let d = ear.d
+-    let dim = g.setting("stt.parakeet.predictor.hidden", 8, 4096)?
+-    let j = g.setting("stt.parakeet.joint.hidden", 8, 4096)?
+     let blank = g.setting("tokenizer.ggml.blank_token_id", 1, 1 << 20)?
+-    let long = if head == "tdt" { g.setting("stt.parakeet.joint.num_extra_outputs", 1, 64)? } else { 0 }
+-    let ih: Vec<ears.linear.Linear> = []
+-    let hh: Vec<ears.linear.Linear> = []
+-    for l in 0..g.setting("stt.parakeet.predictor.n_layers", 1, 8)? {
+-        let x = g.linear(b, "pred.lstm.$l.Wx", 4 * dim, dim)?
+-        if g.has("pred.lstm.$l.bias") { x.b = g.vec(b, "pred.lstm.$l.bias", 4 * dim)? } else {
+-            x.b = g.vec(b, "pred.lstm.$l.b_ih", 4 * dim)?
+-            ears.num.add(mut x.b, g.vec(b, "pred.lstm.$l.b_hh", 4 * dim)?)
+-        }
+-        ih.push(x)
+-        hh.push(g.linear(b, "pred.lstm.$l.Wh", 4 * dim, dim)?)
+-    }
+     let pieces: Vec<str> = []
+     // what it cannot write is mostly an apostrophe; the pieces between bars are not words
+     for p in g.pieces { pieces.push(if p == "<unk>" { "'" } else if p.starts_with("<|") { "" } else { p.clone() }) }
+     while pieces.len() < blank { pieces.push("") }
+-    Fast {
+-        ear,
+-        to_joint: g.linear(b, "joint.enc", j, d)?,
+-        voice: Decoder {
+-            embed: g.rows(b, "pred.embed.weight", blank + 1, dim)?,
+-            dim,
+-            ih,
+-            hh,
+-            to_joint: g.linear(b, "joint.pred", j, dim)?,
+-            out: g.linear(b, "joint.out", blank + 1 + long, j)?,
+-            blank,
+-            long,
+-        },
+-        pieces,
+-    }
+-}
++    Fast { ear, pieces }
++}
+--- a/ears/canary.blood
++++ b/ears/canary.blood
+@@ -7,24 +7,7 @@
+ 
+ pub struct Canary {
+     ear: ears.fast.Ear,
+-    // Tell WASM: Flash projects the encoder rows into a wider decoder.
+-    projection: Vec<ears.linear.Linear>,
+-    width: u64,
+-    embed: ears.gguf.Rows,
+-    places: Vec<f32>,
+-    norm: ears.fast.Norm,
+-    writer: ears.writer.Writer,
+-    out: ears.linear.Linear,
+     names: Vec<str>,
+-    end: u64,
+-}
+-
+-fn Canary.step(m: Canary, id: u64, at: u64, mut desk: ears.writer.Desk) -> Vec<f32> needs { std.tasks.Tasks } {
+-    let d = m.width
+-    let x = m.embed.row(id)
+-    ears.num.add(mut x, m.places[at * d..(at + 1) * d])
+-    m.norm.run(mut x)
+-    m.writer.step(mut desk, x)
+ }
+ 
+ /// The piece `name`, when there is one.
+@@ -40,28 +23,17 @@
+ /// know is taken for English.
+ pub fn Canary.hear(m: Canary, x: [f32], language: str) -> str needs { ears.card.Cards, std.tasks.Tasks } {
+     if x.len() < 1280 { return "" }
+-    let (rows, t) = m.ear.hear(x)
+-    if m.projection.len() > 0 { rows = m.projection[0].apply(rows, t) }
+-    let desk = m.writer.sit(rows, t)
+     let l = if m.knows(language) { language.clone() } else { "en" }
+-    let y: Vec<f32> = []
+-    let at: u64 = 0
++    let prompt: Vec<u32> = []
+     // its form: the language spoken, the one to write, marks and capitals, numbers in letters, no times, one voice
+     for k in ["<|startofcontext|>", "<|startoftranscript|>", "<|emo:undefined|>", "<|$l|>", "<|$l|>", "<|pnc|>", "<|noitn|>", "<|notimestamp|>", "<|nodiarize|>"] {
+         if m.find(k) is .Some(id) {
+-            y = m.step(id, at, mut desk)
+-            at += 1
++            prompt.push(id.to_u32())
+         }
+     }
++    let result = ears.fast.decode(m.ear.sounds(x), prompt, MOST)
+     let said: Vec<u64> = []
+-    let most = std.num.min(MOST, m.places.len() / m.width - at)
+-    while said.len() < most && !ears.writer.looping(said) {
+-        let id = ears.fast.best_of(m.out.apply_one(y))
+-        if id == m.end { break }
+-        said.push(id)
+-        y = m.step(id, at, mut desk)
+-        at += 1
+-    }
++    for i in 0..result[0].to_u64() { said.push(result[2 + i].to_u64()) }
+     let out = ""
+     for id in ears.writer.unlooped(said) { if !m.names[id].starts_with("<") { out.push(m.names[id]) } }
+     std.text.show(out.replace("▁", " ").trim())
+@@ -70,24 +42,7 @@
+ /// The model of the GGUF file whose bytes are `b`.
+ pub fn Canary.load(g: ears.gguf.Gguf, b: [u8]) -> Canary needs { ears.card.Cards, std.tasks.Tasks } fails { ears.tensors.Wrong } {
+     let ear = ears.fast.Ear.load(g, b, "stt.canary.encoder")?
+-    let d = g.setting("stt.canary.decoder.d_model", 32, 4096)?
+-    let projection: Vec<ears.linear.Linear> = []
+-    if g.has("enc.proj.weight") { projection.push(g.linear(b, "enc.proj", d, ear.d)?) }
+-    if (d != ear.d && projection.len() == 0) || g.word("stt.canary.tokenizer.prompt_format", "") != "canary2" || g.word("stt.canary.decoder.activation", "relu") != "relu" {
+-        fail ears.tensors.Wrong { why: "model file: not a Canary known here" }
+-    }
+     let all = g.setting("stt.canary.decoder.vocab_size", 100, 1 << 20)?
+     if g.pieces.len() < all { fail ears.tensors.shape() }
+-    let places = g.setting("stt.canary.decoder.max_position", 16, 4096)?
+-    let names = ears.writer.Names { own_norm: "norm1", own: "self_attn", cross_norm: "norm2", cross: "cross_attn", out: "o", norm: "norm3", up: "ffn.up", down: "ffn.down" }
+-    Canary {
+-        ear, projection, width: d,
+-        embed: g.rows(b, "dec.embed.token.weight", all, d)?,
+-        places: g.vec(b, "dec.embed.pos_enc", places * d)?,
+-        norm: ears.fast.Norm.load(g, b, "dec.embed.norm", d)?,
+-        writer: ears.writer.Writer.load(g, b, "dec.layer", "stt.canary.decoder", "dec.norm", names, d, g.setting("stt.canary.decoder.d_ff", 32, 16384)?, true)?,
+-        out: g.linear(b, "dec.head", all, d)?,
+-        names: g.pieces.clone(),
+-        end: g.setting("tokenizer.ggml.eos_token_id", 1, all - 1)?,
+-    }
++    Canary { ear, names: g.pieces.clone() }
+ }
+--- a/ears/cohere.blood
++++ b/ears/cohere.blood
+@@ -5,104 +5,10 @@
+ /// The most pieces it writes for one hearing.
+ const MOST: u64 = 448
+ 
+-/// How a layer that writes looks at rows: `few` heads of keys and values, each shared by some of the others.
+-struct Look {
+-    norm: ears.fast.Norm,
+-    q: ears.linear.Linear,
+-    k: ears.linear.Linear,
+-    v: ears.linear.Linear,
+-    out: ears.linear.Linear,
+-    q_norm: ears.fast.Norm,
+-    k_norm: ears.fast.Norm,
+-    few: u64,
+-}
+-
+-struct Block { own: Look, cross: Look, norm: ears.fast.Norm, up: ears.linear.Linear, down: ears.linear.Linear }
+-
+-/// The sound as one layer sees it, head by head, and what that layer wrote so far.
+-struct Seen { sound: Vec<(ears.linear.Packed, ears.linear.Packed)>, k: Vec<f32>, v: Vec<f32> }
+-
+ pub struct Cohere {
+     ear: ears.fast.Ear,
+-    heard: ears.fast.Norm,
+-    bridge: ears.linear.Linear,
+-    blocks: Vec<Block>,
+-    last: ears.fast.Norm,
+-    /// Each piece of words, to look up and to choose from.
+-    pieces: ears.linear.Linear,
+-    heads: u64,
+     names: Vec<str>,
+     before: Vec<u64>,
+-    end: u64,
+-}
+-
+-/// The row `x` of a layer looks at the keys and values of what was written, this piece included.
+-fn Look.own(s: Look, mut x: [f32], mut seen: Seen, by: [f32], heads: u64) needs { std.tasks.Tasks } {
+-    let y = x.to_vec()
+-    s.norm.run(mut y)
+-    let (q, k) = (s.q.apply_one(y), s.k.apply_one(y))
+-    s.q_norm.run(mut q)
+-    s.k_norm.run(mut k)
+-    let e = by.len()
+-    for h in 0..heads { ears.fast.turn(mut q[h * e..(h + 1) * e], by) }
+-    for h in 0..s.few { ears.fast.turn(mut k[h * e..(h + 1) * e], by) }
+-    ears.num.append(mut seen.k, k)
+-    ears.num.append(mut seen.v, s.v.apply_one(y))
+-    let row = s.few * e
+-    let n = seen.k.len() / row
+-    let less = 1.0 / e.to_f32().sqrt()
+-    let out = Vec.filled<f32>(heads * e, 0.0)
+-    let a = Vec.filled<f32>(n, 0.0)
+-    for h in 0..heads {
+-        let of = h * s.few / heads * e
+-        for i in 0..n { a[i] = less * ears.num.dot(q[h * e..(h + 1) * e], seen.k[i * row + of..i * row + of + e]) }
+-        ears.num.softmax(mut a)
+-        for i in 0..n { ears.num.axpy1(mut out[h * e..(h + 1) * e], a[i], seen.v[i * row + of..i * row + of + e]) }
+-    }
+-    ears.num.add(mut x, s.out.apply_one(out))
+-}
+-
+-/// The same over the whole of the sound.
+-fn Look.over(s: Look, mut x: [f32], seen: Seen, heads: u64) needs { std.tasks.Tasks } {
+-    let y = x.to_vec()
+-    s.norm.run(mut y)
+-    let q = s.q.apply_one(y)
+-    s.q_norm.run(mut q)
+-    let e = q.len() / heads
+-    ears.num.scale(mut q, 1.0 / e.to_f32().sqrt())
+-    let out = Vec.with_capacity<f32>(q.len())
+-    for h in 0..heads {
+-        let a = seen.sound[h].0.times(q[h * e..(h + 1) * e], 1, [])
+-        ears.num.softmax(mut a)
+-        ears.num.append(mut out, seen.sound[h].1.times(a, 1, []))
+-    }
+-    ears.num.add(mut x, s.out.apply_one(out))
+-}
+-
+-fn Look.sound(s: Look, rows: [f32], t: u64, heads: u64) -> Seen needs { std.tasks.Tasks } {
+-    let (k, v) = (s.k.apply(rows, t), s.v.apply(rows, t))
+-    s.k_norm.run(mut k)
+-    let d = k.len() / t
+-    let e = d / heads
+-    let sound: Vec<(ears.linear.Packed, ears.linear.Packed)> = []
+-    for h in 0..heads { sound.push((ears.linear.Packed.from_rows_at(k, d, h * e, t, e), ears.linear.Packed.from_cols_at(v, d, h * e, t, e))) }
+-    Seen { sound, k: Vec.new(), v: Vec.new() }
+-}
+-
+-/// Its thoughts after piece `id`, the `at`th.
+-fn Cohere.step(m: Cohere, id: u64, at: u64, mut desk: Vec<Seen>) -> Vec<f32> needs { std.tasks.Tasks } {
+-    let x = if m.pieces.w is .Int(q) { q.row(id) } else { Vec.new() }
+-    let by = ears.fast.turns(at, 1, m.blocks[0].own.q.n() / m.heads)
+-    for l in 0..m.blocks.len() {
+-        let s = m.blocks[l]
+-        s.own.own(mut x, mut desk[l], by, m.heads)
+-        s.cross.over(mut x, desk[l], m.heads)
+-        let y = x.clone()
+-        s.norm.run(mut y)
+-        ears.num.add(mut x, s.down.apply_one(ears.fast.gated(s.up.apply_one(y), s.down.k())))
+-    }
+-    m.last.run(mut x)
+-    x
+ }
+ 
+ /// The piece `name`, when there is one.
+@@ -114,27 +20,13 @@
+ /// What is said in `x` (16 kHz, 30 s at most). `language`: a code ("fr"), or "" for it to find.
+ pub fn Cohere.hear(m: Cohere, x: [f32], language: str) -> str needs { ears.card.Cards, std.tasks.Tasks } {
+     if x.len() < 1280 { return "" }
+-    let (rows, t) = m.ear.hear(x)
+-    m.heard.run(mut rows)
+-    let rows = m.bridge.apply(rows, t)
+-    let desk: Vec<Seen> = []
+-    for s in m.blocks { desk.push(s.cross.sound(rows, t, m.heads)) }
+-    let y: Vec<f32> = []
+-    let at: u64 = 0
+     let ask = m.before.clone()
+     ask.push(if m.find("<|$language|>") is .Some(id) { id } else { m.find("<|unklang|>") ?? m.before[0] })
+-    for id in ask {
+-        y = m.step(id, at, mut desk)
+-        at += 1
+-    }
++    let prompt: Vec<u32> = []
++    for id in ask { prompt.push(id.to_u32()) }
++    let result = ears.fast.decode(m.ear.sounds(x), prompt, MOST)
+     let said: Vec<u64> = []
+-    while said.len() < MOST && !ears.writer.looping(said) {
+-        let id = ears.fast.best_of(m.pieces.apply_one(y))
+-        if id == m.end { break }
+-        said.push(id)
+-        y = m.step(id, at, mut desk)
+-        at += 1
+-    }
++    for i in 0..result[0].to_u64() { said.push(result[2 + i].to_u64()) }
+     m.spell(ears.writer.unlooped(said))
+ }
+ 
+@@ -153,53 +45,13 @@
+ 
+ fn half(c: u8) -> u8 { if c >= 'a' { c - 'a' + 10 } else if c >= 'A' { c - 'A' + 10 } else { c - '0' } }
+ 
+-fn Look.load(g: ears.gguf.Gguf, b: [u8], norm: str, k: str, d: u64, few: u64, heads: u64, e: u64) -> Look fails { ears.tensors.Wrong } {
+-    Look {
+-        norm: ears.fast.Norm.load(g, b, norm, d)?,
+-        q: g.linear(b, "$k.q", heads * e, d)?,
+-        k: g.linear(b, "$k.k", few * e, d)?,
+-        v: g.linear(b, "$k.v", few * e, d)?,
+-        out: g.linear(b, "$k.out", d, heads * e)?,
+-        q_norm: ears.fast.Norm.load(g, b, "$k.q_norm", e)?,
+-        k_norm: ears.fast.Norm.load(g, b, "$k.k_norm", e)?,
+-        few,
+-    }
+-}
+-
+ /// The model of the GGUF file whose bytes are `b`.
+ pub fn Cohere.load(g: ears.gguf.Gguf, b: [u8]) -> Cohere needs { ears.card.Cards, std.tasks.Tasks } fails { ears.tensors.Wrong } {
+     let s = "stt.cohere_v2.decoder"
+     let ear = ears.fast.Ear.load(g, b, "stt.cohere_v2.encoder")?
+-    let d = g.setting("$s.d_model", 32, 4096)?
+-    let heads = g.setting("$s.n_heads", 1, 64)?
+-    let few = g.setting("$s.n_kv_heads", 1, heads)?
+-    let e = g.setting("$s.head_dim", 8, 1024)?
+-    let wide = g.setting("$s.d_ff", 32, 16384)?
+     let all = g.setting("$s.vocab_size", 100, 1 << 20)?
+-    if heads % few != 0 || e % 8 != 0 || g.pieces.len() < all || g.setting("$s.cross_n_heads", 1, 64)? != heads { fail ears.tensors.shape() }
+-    let blocks: Vec<Block> = []
+-    for l in 0..g.setting("$s.n_layers", 1, 128)? {
+-        let k = "dec.blocks.$l"
+-        blocks.push(Block {
+-            own: Look.load(g, b, "$k.norm_self", "$k.self_attn", d, few, heads, e)?,
+-            cross: Look.load(g, b, "$k.norm_cross", "$k.cross_attn", d, heads, heads, e)?,
+-            norm: ears.fast.Norm.load(g, b, "$k.norm_ff", d)?,
+-            up: g.linears(b, ["$k.ffn.gate_proj", "$k.ffn.up_proj"], wide, d)?,
+-            down: g.linear(b, "$k.ffn.down_proj", d, wide)?,
+-        })
+-    }
+-    let m = Cohere {
+-        heard: ears.fast.Norm.load(g, b, "enc.final_norm", ear.d)?,
+-        bridge: g.linear(b, "enc_dec_proj", d, ear.d)?,
+-        ear,
+-        blocks,
+-        last: ears.fast.Norm.load(g, b, "dec.final_norm", d)?,
+-        pieces: g.bytes(b, "dec.embed.token", all, d)?,
+-        heads,
+-        names: g.pieces.clone(),
+-        before: Vec.new(),
+-        end: g.setting("tokenizer.ggml.eos_token_id", 1, all - 1)?,
+-    }
++    if g.pieces.len() < all { fail ears.tensors.shape() }
++    let m = Cohere { ear, names: g.pieces.clone(), before: Vec.new() }
+     // its form: marks and capitals, and what is said without the "uh" and the words said twice
+     let before: Vec<u64> = []
+     for k in ["▁", "<|startofcontext|>", "<|startoftranscript|>", "<|pnc|>", "<|clean|>"] {
+--- a/ears/whisper.blood
++++ b/ears/whisper.blood
+@@ -86,24 +86,6 @@
+     out
+ }
+ 
+-/// What the sound becomes: rows of d, and how many (none when the graphics card gave up).
+-fn Whisper.encode(m: Whisper, sound: [f32], rest: u64) -> (Vec<f32>, u64) needs { ears.card.Cards, std.tasks.Tasks } {
+-    let d = m.d
+-    let n = std.num.min(sound.len() / HOP + rest, FULL) / 2 * 2
+-    let bands = m.listen(sound, n)
+-    let t = n / 2
+-    let rows = Vec.filled<f32>(t * d, 0.0)
+-    let status = Vec.filled<u32>(1, 0)
+-    ears.model.web_gpu(bands, [], mut rows, mut status, 0)
+-    (rows, t)
+-}
+-
+-fn Whisper.step(m: Whisper, id: u64, at: u64, mut desk: ears.writer.Desk) -> Vec<f32> needs { std.tasks.Tasks } {
+-    let x = if m.pieces[0].w is .Int(q) { q.row(id) } else { Vec.filled<f32>(m.d, 0.0) }
+-    ears.num.add(mut x, m.after[at * m.d..(at + 1) * m.d])
+-    m.writer[0].step(mut desk, x)
+-}
+-
+ /// What is said in `x` (16 kHz, 30 s at most). `language`: a code ("fr"), or "" for it to tell.
+ pub fn Whisper.hear(m: Whisper, x: [f32], language: str) -> Said needs { ears.card.Cards, std.tasks.Tasks } {
+     if m.card.len() > 0 {
+@@ -159,39 +141,23 @@
+ /// `rest`: how many frames of silence it is given after the voice. True: it said something twice, and
+ /// was stopped there when it had not all of its 30 s.
+ fn Whisper.write(m: Whisper, x: [f32], language: str, rest: u64) -> (Said, bool) needs { ears.card.Cards, std.tasks.Tasks } {
+-    let (rows, t) = m.encode(x, rest)
+-    if t == 0 { return (Said { text: "", language: "" }, false) }
+-    let desk = m.writer[0].sit(rows, t)
+-    let at: u64 = 0
+-    let y = m.step(m.start, at, mut desk)
+-    let tongue: u64 = 0
++    let n = std.num.min(x.len() / HOP + rest, FULL) / 2 * 2
++    if n == 0 { return (Said { text: "", language: "" }, false) }
++    let prompt: Vec<u32> = [m.start.to_u32()]
+     if m.tongues > 0 {
+-        let known = false
+-        for i in 0..m.tongues { if m.names[m.speaks + i] == "<|$language|>" { tongue = i; known = true } }
+-        if !known { tongue = ears.fast.best_of(m.pieces[0].here(y, 1)[m.speaks..m.speaks + m.tongues]) }
+-        at += 1
+-        y = m.step(m.speaks + tongue, at, mut desk)
+-    }
+-    for k in m.task {
+-        at += 1
+-        y = m.step(k, at, mut desk)
+-    }
++        let tongue: u64 = 0
++        for i in 0..m.tongues { if m.names[m.speaks + i] == "<|$language|>" { tongue = m.speaks + i } }
++        // Zero asks the GPU to select a language after the start token.
++        prompt.push(tongue.to_u32())
++    }
++    for id in m.task { prompt.push(id.to_u32()) }
++    let result = ears.fast.decode(m.listen(x, n), prompt, MOST)
+     let said: Vec<u64> = []
+-    let most = std.num.min(MOST, m.after.len() / m.d - at - 1)
+-    while said.len() < most && !ears.writer.looping(said) {
+-        let z = m.pieces[0].apply_one(y)
+-        for k in m.never { z[k] = -1000000.0 }
+-        // nothing but words from here on
+-        for k in m.end + 1..z.len() { z[k] = -1000000.0 }
+-        if said.len() == 0 { for k in m.not_first { z[k] = -1000000.0 } }
+-        let id = ears.fast.best_of(z)
+-        if id == m.end { break }
+-        said.push(id)
++    for i in 0..result[0].to_u64() {
++        said.push(result[2 + i].to_u64())
+         if rest < FULL && ears.writer.again(said) { return (Said { text: "", language: "" }, true) }
+-        at += 1
+-        y = m.step(id, at, mut desk)
+-    }
+-    let name = if m.tongues > 0 { m.names[m.speaks + tongue].replace("<|", "").replace("|>", "") } else { "en" }
++    }
++    let name = if m.tongues > 0 { m.names[result[1].to_u64()].replace("<|", "").replace("|>", "") } else { "en" }
+     (Said { text: m.spell(ears.writer.unlooped(said)), language: name }, false)
+ }
+ 
+@@ -252,10 +218,6 @@
+     // The browser reads encoder weights directly from the GGUF buffer.
+     let writer: Vec<ears.writer.Writer> = []
+     let pieces: Vec<ears.linear.Linear> = []
+-    if card.len() == 0 {
+-        writer.push(ears.writer.Writer.load(g, b, "dec.blocks", "stt.whisper.decoder", "dec.final_norm", writes, d, g.setting("stt.whisper.decoder.ffn_dim", 32, 16384)?, false)?)
+-        pieces.push(g.bytes(b, "dec.token_embd", all, d)?)
+-    }
+     Whisper {
+         bands: ears.fast.bands_of(bins, FFT),
+         waves: ears.linear.Packed.from_rows(waves, 2 * half, FFT),
+@@ -263,7 +225,7 @@
+         card,
+         away: place.wrong,
+         writer,
+-        after: g.vec(b, "dec.pos_emb.weight", after * d)?,
++        after: Vec.new(),
+         pieces,
+         d,
+         heads: g.setting("stt.whisper.encoder.n_heads", 1, 64)?,

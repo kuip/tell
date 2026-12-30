@@ -11,12 +11,25 @@ export function bloodFile(supported = hasDot) {
   return supported ? 'blood-stt/stt-dot' : 'blood-stt/stt'
 }
 
-export async function runtime(bytes) {
-  const {instance} = await WebAssembly.instantiate(bytes, {
-    env: { now: () => performance.now() / 1000 }
-  })
+export async function runtime(bytes,gpu) {
+  const env = {now: () => performance.now()/1000}
+  let memory
+  if (gpu) {
+    env.gpu_pass = new WebAssembly.Suspending(async (a,na,b,nb,c,nc,d,nd,lang) => {
+      const buffer = memory.buffer
+      await gpu.run(new Float32Array(buffer,a,na), new Uint32Array(buffer,b,nb),
+        new Float32Array(buffer,c,nc), new Uint32Array(buffer,d,nd), lang)
+    })
+  }
+  const {instance} = await WebAssembly.instantiate(bytes, {env})
   const x = instance.exports
   x.__wasm_call_ctors?.()
+  if (gpu) {
+    memory = x.memory
+    return {...x, gpu:true, tell_step:WebAssembly.promising(x.tell_step),
+      tell_gguf_step:WebAssembly.promising(x.tell_gguf_step),
+      tell_gguf_preview:WebAssembly.promising(x.tell_gguf_preview)}
+  }
   return x
 }
 
@@ -48,7 +61,7 @@ export function blood(x, {model, vad, live = true}, partial) {
     throw Error(decoder.decode(err.subarray(0, err.indexOf(0))) || 'Cannot read speech model.')
   }
   const preview = live && prefix === 'tell_gguf_' ? x.tell_gguf_preview : null
-  let previous, untilPreview
+  let previous, untilPreview, estimate
   function read(n, last) {
     if (n < 0) return
     if (n > capacity) throw Error('Transcript too long. Try a shorter phrase.')
@@ -60,8 +73,12 @@ export function blood(x, {model, vad, live = true}, partial) {
   }
   function step(length, last, allowDraft) {
     const n = advance(handle, pcm, length, last, output, capacity)
+    if (n instanceof Promise) return n.then(size=>afterStep(size,length,last,allowDraft))
+    return afterStep(n,length,last,allowDraft)
+  }
+  function afterStep(n, length, last, allowDraft) {
     if (last || n >= 0) {
-      untilPreview = draftInterval
+      untilPreview = x.gpu ? 320*samplesPerMs : draftInterval
       return read(n, last)
     }
     if (!preview) return
@@ -69,12 +86,20 @@ export function blood(x, {model, vad, live = true}, partial) {
     if (untilPreview > 0 || !allowDraft) return
     const begin = performance.now()
     const draft = preview(handle, output, capacity)
-    // Poll the voice detector every 40 ms until enough speech is available.
-    // Leave room to catch up on audio queued during a slow decode.
-    const decodeMs = performance.now() - begin
-    // For multi-second drafts, reserve more time for a pause or Stop.
-    const spacing = decodeMs * (decodeMs >= 1000 ? 3 : 2)
-    untilPreview = draft < 0 ? 640 : Math.max(draftInterval, Math.ceil(spacing * samplesPerMs))
+    if (draft instanceof Promise) return draft.then(size=>afterPreview(size,begin))
+    return afterPreview(draft,begin)
+  }
+  function afterPreview(draft,begin) {
+    // Poll every frame until voice is present. A skipped attempt should
+    // never be counted as a cheap decode.
+    if (draft < 0) { untilPreview = 640; return }
+    const ms = performance.now() - begin
+    // Back off immediately on expensive phrases and recover gradually.
+    estimate = Math.max(ms, 0.65*estimate + 0.35*ms)
+    const cost = x.gpu ? estimate : ms
+    const floor = x.gpu ? 320 : 800
+    const spacing = Math.max(floor,cost*(cost>=1000 ? 3 : 2))
+    untilPreview = Math.ceil(spacing*samplesPerMs)
     if (draft > 0) read(draft, false)
   }
   return {
@@ -83,13 +108,14 @@ export function blood(x, {model, vad, live = true}, partial) {
       const ok = start(handle, ...code)
       x.blood_free(...code)
       if (!ok) throw Error('Unsupported language for this pack.')
+      estimate = 0
       previous = ''
       untilPreview = 640 * samplesPerMs
     },
     push(chunk, allowDraft = true) {
       if (chunk.length > 640) throw Error('Expected at most 40 ms of audio.')
       new Float32Array(x.memory.buffer, pcm, chunk.length).set(chunk)
-      step(chunk.length, false, allowDraft)
+      return step(chunk.length, false, allowDraft)
     },
     cancel() { cancel(handle) },
     finish() { return step(0, true) }

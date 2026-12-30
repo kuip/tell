@@ -17,7 +17,7 @@ The demo uses English commands and formatting rules. The language selector chang
 
 The [Pages workflow](.github/workflows/pages.yml) uses **GitHub Actions** as the [Pages publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) under **Settings → Pages → Build and deployment**. It runs the tests and deploys only `docs/` when the site or workflow changes on `main`. It also supports manual runs. The deployment reports the HTTPS demo URL.
 
-Both WASM binaries ship with the site. The browser downloads models on demand. The page, manifest, worker and offline cache use relative URLs so the demo can run under a repository path such as `/tell/`.
+The WASM binaries and WebGPU shaders ship with the site. The browser downloads models on demand. The page, manifest, worker and offline cache use relative URLs so the demo can run under a repository path such as `/tell/`.
 
 ## Chrome extension
 
@@ -49,7 +49,7 @@ The [content script](extension/fields.js) keeps the selection and undo value in 
 
 Edit shared styles and speech code in `docs/`. Run `npm run build:extension` with Node.js 22 or newer to refresh `extension/runtime/` and create the distribution folder `build/tell-chrome/`. The build needs no package installation. The unit tests check that the bundled assets match the originals.
 
-Run `npm run test:extension` with [Playwright and Chromium](https://playwright.dev/docs/chrome-extensions) installed. The test loads `extension/` in a temporary browser profile and checks microphone setup and recovery, page resizing, graphics with image loading disabled, and form editing. Set `TELL_TEST_PACKS` as described below and `TELL_MIC_WAV` to a WAV recording of “Alice Smith” to include microphone playback and real WASM transcription. Set `TELL_EXTENSION_DIR` to test an extracted package.
+Run `npm run test:extension` with [Playwright and Chromium](https://playwright.dev/docs/chrome-extensions) installed. The test loads `extension/` in a temporary browser profile and checks microphone setup and recovery, page resizing, graphics with image loading disabled, and form editing. Set `TELL_TEST_PACKS` as described below and `TELL_MIC_WAV` to a WAV recording of “Alice Smith” to include microphone playback and real local transcription. Set `TELL_EXTENSION_DIR` to test an extracted package.
 
 ## Browser runtime comparison
 
@@ -70,21 +70,151 @@ Download sizes exclude the detector. The Models dialog lists saved files and can
 
 All engines receive 40 ms frames of 16 kHz mono audio. The worker keeps one parsed model and detector in memory across recordings. Switching to another model on the next recording, removing downloads or closing the page releases them. Stopping or canceling clears the utterance. Each recording is limited to one minute.
 
-The [Blood adapter](blood/recognizer.blood) exposes load, start, step and cancel operations for TinyASR (`tell_*`) and GGUF (`tell_gguf_*`). The [WASM patch](blood/wasm.patch) loads GGUF bytes directly in the worker and adds the encoder projection needed for Canary Flash. For TinyASR it uses SIMD multiplication and addition, specializes single-row matrix products and spaces full-sentence corrections 800 ms apart during continuous speech. Different rounding and correction timing can affect recognition.
+The [Blood adapter](blood/recognizer.blood) exposes load, start, step and cancel operations for TinyASR (`tell_*`) and GGUF (`tell_gguf_*`). The [WASM patch](blood/wasm.patch) loads GGUF bytes directly in the worker and adds the encoder projection needed for Canary Flash. For TinyASR on the CPU it uses SIMD multiplication and addition, specializes single-row matrix products and spaces full-sentence corrections 800 ms apart during continuous speech. Different rounding and correction timing can affect recognition.
 
 ### Live previews
 
-Cohere, Whisper, Parakeet and both Canary models re-decode the current phrase as audio arrives. The [worker adapter](docs/engine/runtimes.js) asks for a draft after the voice detector has heard about half a second of speech. It then waits at least 800 ms of new audio between attempts. The interval grows to twice the last decode time for drafts over 400 ms and three times the decode time for drafts taking at least a second. If the worker is more than 120 ms behind, it skips speculative decoding while it catches up. Every audio frame still goes to the recognizer. Long uninterrupted phrases can have slower updates.
+Cohere, Whisper, Parakeet and both Canary models re-decode the current phrase as audio arrives. The [worker adapter](docs/engine/runtimes.js) asks for a draft after the voice detector has heard about half a second of speech. On WebGPU, it waits at least 320 ms of new audio between drafts. It measures the entire preview, including the GPU wait and token generation. The estimate rises immediately when a draft takes longer. When processing speeds up, each new measurement replaces 35% of the estimate. The interval is twice the estimate, rising to three times the estimate at one second. WASM keeps its 800 ms minimum and uses the last decode time. The scheduler resets at the start of each recording. If the worker is more than 120 ms behind, it skips speculative decoding while it catches up. Every audio frame still goes to the recognizer. Long uninterrupted phrases can have slower updates.
 
 The `tell_gguf_preview` export reads the current audio without committing words or clearing the pending phrase. Drafts can include incorrect words, especially at the end. The normal recognition path runs at pauses and flushes remaining speech on Stop. It retains Whisper’s full-context retry and Parakeet’s second pass over gaps. Cancel discards the draft and audio. Subsequent recordings reuse the same loaded model.
 
+### WebGPU and recovery
+
+The demo and extension automatically try WebGPU for all six models. The [worker](docs/engine/worker.js) requires a hardware adapter, enough buffer space, WebAssembly relaxed SIMD and JS Promise Integration. TinyASR also needs Float16Array. If GPU setup fails, Tell loads the usual WASM runtime. If the device fails during dictation, Tell [replays the current recording](docs/engine/recognition.js) in that runtime, suppresses duplicate previews and stays on the CPU until the worker is replaced. Stop waits for pending frames. Cancel clears the replay buffer.
+
+### GGUF models on WebGPU
+
+The [GGUF reader and graph](docs/engine/gguf.js) support the five pinned files. The [WebGPU runtime](docs/engine/gguf-gpu.js) groups weights by layer and keeps the original quantization. The [WGSL kernels](docs/engine/gguf.wgsl) unpack matrix tiles during multiplication. Intermediate activations stay on the GPU. The model download and cache format are unchanged.
+
+- Whisper Base runs both convolutions, positional embeddings, Transformer blocks and the final encoder normalization on WebGPU.
+- Parakeet v3 and both Canary models use FastConformer with relative position attention, convolution and feed-forward layers.
+- Cohere Nano uses FastConformer with rotary attention, per-head RMS normalization and gated feed-forward layers.
+
+The [decoder bridge](blood/decoder.patch) sends normalized features and the language prompt to WebGPU. The [decoder graph](docs/engine/decoder.js) reads the encoder output directly on the GPU. The [token kernels](docs/engine/decoder.wgsl) perform projection, token prediction and greedy selection. They use subgroup reductions when a 32-thread workgroup fits in a subgroup and shared memory otherwise.
+
+- Whisper, Cohere and both Canary models cache the audio keys and values once per pass and extend the self-attention cache after each token. Whisper supports automatic language selection and suppresses disallowed tokens. Cohere shares keys and values across groups of heads.
+- Parakeet runs both LSTM layers, the joint network and token duration selection on the GPU. A blank advances through the audio without changing the prediction state.
+
+The worker reads back token IDs every six Transformer steps or sixteen Parakeet steps, including frame indices for Parakeet. It checks bounds and repeated phrases. WASM handles voice detection, feature extraction, prompt construction, spelling, phrase boundaries and retries. The worker retains the original GGUF buffer for CPU recovery. GPU weight sizes exclude scratch buffers, WASM memory and the retained model.
+
+#### WebGPU kernel optimization measurements
+
+Each pair compares the original WebGPU encoder and decoder with the optimized WebGPU path. The [matrix kernels](docs/engine/gguf.wgsl) interleave rows in shared memory, read and write four values together and unpack Q4_K and Q5_K scales using word operations. The [graph](docs/engine/gguf.js) dispatches related attention projections together. The [decoder](docs/engine/decoder.wgsl) reuses quantization metadata across a block, splits the weighted value sum across threads and searches the vocabulary in parallel blocks of 512 tokens. Tied scores still select the lowest eligible ID.
+
+The [benchmark](bench/webgpu.mjs) used headless Chrome 159 on an Apple M1 Max with the same 5.531 s synthetic travel request and one warm-up per configuration. Each measurement excludes model loading, microphone capture and form updates. Processing measures total worker time with audio queued immediately and drafts off (`BACKENDS=gpu LIVE=0 PACE=0 RUNS=7`, median of seven). Stop to final and changed drafts use audio paced at 40 ms per frame with adaptive previews (`BACKENDS=gpu RUNS=3`, median of three). The live baseline comes from the completed GPU decoder runs below. The scheduler was unchanged.
+
+| Model | Processing (ms) | Reduction | Stop to final (ms) | Reduction | Drafts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Whisper Base | 122 → 67 | 45% | 110 → 70 | 36% | 12 → 12 |
+| Canary 180M Flash | 140 → 100 | 29% | 128 → 94 | 27% | 14 → 14 |
+| Cohere Nano | 148 → 110 | 26% | 139 → 100 | 28% | 13 → 13 |
+| Parakeet TDT v3 | 119 → 91 | 24% | 109 → 86 | 21% | 13 → 13 |
+| Canary 1B v2 | 272 → 199 | 27% | 263 → 187 | 29% | 11 → 12 |
+
+Each model matched its prior final transcript on this recording. Timing and floating-point rounding can vary across devices. One recording cannot establish general recognition accuracy.
+
+#### GPU token decoder measurements
+
+These results predate the kernel optimizations above. Each pair shows **WASM decoder → WebGPU decoder**, both with the same WebGPU encoder and the same adaptive scheduler. I ran the local [worker benchmark](bench/webgpu.mjs) in headless Chrome 159 on an Apple M1 Max. Each backend used its own browser process. The input was a synthetic 5.531 s English travel request with Stop immediately after speech. Each model used English except Parakeet, which detects the language automatically.
+
+First text, drafts before Stop and Stop to final are medians of three warm runs with 40 ms frames delivered at playback speed. Drafts count changes to nonempty text. The no-drafts column measures total worker time with audio sent immediately and live previews off, using five warm runs. It includes the encoder and feature extraction. Each series had one untimed warm-up. Measurements exclude loading, microphone capture and form updates.
+
+| Engine | First text (ms) | Drafts | Stop to final (ms) | No drafts (ms) | GPU weights (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Whisper Base | 917 → 913 | 12 → 12 | 121 → 110 | 139 → 125 | 17.4 → 54.3 |
+| Canary 180M Flash | 943 → 934 | 14 → 14 | 156 → 128 | 175 → 141 | 80.9 → 132.6 |
+| Cohere Nano | 963 → 960 | 13 → 13 | 187 → 139 | 177 → 144 | 211.5 → 266.6 |
+| Parakeet TDT v3 | 965 → 964 | 13 → 13 | 118 → 109 | 125 → 117 | 444.6 → 462.7 |
+| Canary 1B v2 | 1031 → 1016 | 10 → 11 | 322 → 263 | 325 → 273 | 594.2 → 701.0 |
+
+All five models matched the final text of their respective WASM decoders on this clip. The sample is too small to establish recognition accuracy or predict performance on other devices. GPU weights grew by 18–107 MiB. Scratch space with GPU decoding was 16 MiB for Whisper, 64 MiB for Canary 1B and 32 MiB for the other three models. Longer clips can require more scratch space.
+
+#### Earlier encoder-only measurements
+
+These results use the previous GPU path with WASM decoding (`BACKENDS=wasm,encoder`). Scratch space on this clip was 16 MiB for Whisper and 32 MiB for the other four models.
+
+Headless Chrome 159 on an Apple M1 Max. Each pair shows accelerated WASM → WebGPU encoder with adaptive previews. The worker received the same synthetic English travel request in 40 ms frames at playback speed. Stop was sent at 5.531 s without the trailing 605 ms of silence. These are medians of three warm recordings after one unpaced warm-up. First text measures playback start to the first nonempty draft. Updates count changed, nonempty drafts received before Stop. Stop to final measures the remaining worker wait. All three metrics exclude setup, microphone capture and form editing.
+
+| Engine | First text (ms) | Updates before Stop | Stop to final (ms) | GPU weights |
+| --- | ---: | ---: | ---: | ---: |
+| Whisper Base | 952 → 919 | 5 → 12 | 286 → 124 | 17.4 MiB |
+| Canary 180M Flash | 944 → 942 | 6 → 14 | 351 → 157 | 80.9 MiB |
+| Cohere Transcribe Nano | 1,005 → 966 | 5 → 13 | 1,050 → 163 | 211.5 MiB |
+| Parakeet TDT v3 | 1,130 → 962 | 4 → 13 | 1,829 → 118 | 444.6 MiB |
+| Canary 1B v2 | 1,145 → 1,027 | 4 → 10 | 1,529 → 448 | 594.2 MiB |
+
+These timings include the change in preview scheduling. They measure the user-facing effect of both changes together. All five models returned the same final text as their own WASM run on this recording. More previews do not establish better recognition accuracy.
+
+To measure the effect of switching encoders independently of the draft schedule, I disabled live previews and queued the same clip immediately (`LIVE=0 PACE=0`). Each GPU warm-up ran a single encoder pass. These medians of three warm runs include voice detection, feature extraction and final decoding. They exclude worker setup.
+
+| Engine | WASM elapsed | WebGPU elapsed | Speedup |
+| --- | ---: | ---: | ---: |
+| Whisper Base | 280 ms | 129 ms | 2.17× |
+| Canary 180M Flash | 346 ms | 174 ms | 1.99× |
+| Cohere Transcribe Nano | 689 ms | 183 ms | 3.77× |
+| Parakeet TDT v3 | 1,101 ms | 126 ms | 8.74× |
+| Canary 1B v2 | 1,525 ms | 320 ms | 4.77× |
+
+### TinyASR on WebGPU
+
+The [WGSL encoder](docs/engine/zipformer.wgsl) and [four-hypothesis RNN-T search](docs/engine/rnnt.wgsl) adapt the single-utterance kernels from [tinyasr.blood](https://github.com/mahimairaja/tinyasr.blood/tree/4bb8cb6bc3c6c031d87e17141e7be017ef6de11a). See the [notice](docs/vendor/tinyasr.NOTICE). The [graph](docs/engine/zipformer.js) uses the selected language embedding and the token IDs allowed by blood-stt. The worker submits one graph per full-context pass and targets 320 ms between revisions during speech. It skips the incremental CPU pass. Feature extraction, voice detection, turn handling and text assembly stay in WASM. The English/Russian/Ukrainian pack has an LSTM and token duration predictions, so its decoder also stays in WASM. The English/Spanish/Italian/Portuguese pack runs beam search on the GPU. Unsupported architectures and input windows beyond 3,200 feature frames use CPU inference.
+
+#### TinyASR matrix optimization
+
+The [Zipformer kernel](docs/engine/zipformer.wgsl) now shares the interleaved tile layout and four-value reads and writes. The graph pads tensor offsets and the first projection after the beam vocabulary to keep those accesses aligned. On the same 5.531 s clip, seven warm runs in Chrome 159 on the M1 Max gave the following median worker times. Both runs used WebGPU with frames queued immediately and live revisions enabled (`BACKENDS=gpu PACE=0 RUNS=7`).
+
+| Pack, English slot | Previous | Optimized | Reduction |
+| --- | ---: | ---: | ---: |
+| English/Russian/Ukrainian | 1,243 ms | 1,164 ms | 6% |
+| English/Spanish/Italian/Portuguese | 721 ms | 652 ms | 10% |
+
+Each pack matched its own earlier transcript. The first produced “flight to Paris” and the second produced “fly to Paris”.
+
+#### WebGPU versus accelerated WASM
+
+These measurements predate the matrix optimization. Headless Chrome 159 on an Apple M1 Max, using the actual worker with local, unpacked English/Russian/Ukrainian weights. The harness sent 40 ms PCM frames at playback speed. Each value is the median of three warm runs after one unpaced warm-up. First text is measured from playback start. Stop measures the wait for the final worker message. These measurements exclude the microphone and form UI. Times below 0.5 ms round to zero.
+
+| Synthetic English input | Backend | First text | Updates before Stop | Stop to final |
+| --- | --- | ---: | ---: | ---: |
+| Name, 3.002 s | WASM SIMD | 1,466 ms | 1 | 0 ms |
+| Name, 3.002 s | WebGPU | 1,338 ms | 1 | 0 ms |
+| Travel, Stop at 5.531 s | WASM SIMD | 857 ms | 8 | 236 ms |
+| Travel, Stop at 5.531 s | WebGPU | 764 ms | 14 | 63 ms |
+| Travel, including 605 ms silence | WASM SIMD | 858 ms | 9 | 22 ms |
+| Travel, including 605 ms silence | WebGPU | 764 ms | 15 | 0 ms |
+
+At immediate Stop, WebGPU saved 173 ms (73%). This measures the combined effect of the kernels and different revision schedules. Worker setup cost 408–557 ms for WebGPU versus 90–100 ms for WASM across these runs. The GPU allocated 241 MiB of FP32 weights and 16 MiB of scratch space for these clips, in addition to the WASM heap, retained pack and smaller buffers. Longer inputs can grow scratch space.
+
+With frames queued as fast as possible, the 6.136 s travel clip took 1,657 ms on WASM and 1,298 ms on WebGPU, a 22% reduction in elapsed time. The alternate English/Spanish/Italian/Portuguese pack used the GPU for both encoder and beam search. On the 5.531 s clip it took 747 ms versus 1,389 ms on WASM, a 46% reduction. These are medians of three warm runs including live revisions.
+
+I also compared the WebGPU encoder's FP32 rows with the original Metal encoder on this machine. For synthetic arrays with 97 and 601 feature frames the maximum absolute differences were 8.94 × 10⁻⁷ and 1.59 × 10⁻⁶ respectively.
+
+Both recognized “Alice Smith”. For the travel request the English default pack produced “flight to Paris” on WebGPU and “fly to Paris” on WASM. Testing the other pack's English slot with unpaced audio reversed the wording. Two clips cannot establish accuracy. The alternate pack is offered for Spanish, Italian and Portuguese in Tell.
+
+### Repeating the browser measurements
+
+To repeat the comparison, install Playwright and Chrome and supply the same kind of raw PCM as the Node benchmark. The script uses Playwright and a temporary loopback server to stream large GGUF files. It loads local weights before timing the worker. It fails if the GPU run silently switches to WASM.
+
+```sh
+node bench/webgpu.mjs en-ru-uk.tzf.gz silero_vad.onnx.gz en name.raw immediate.raw travel.raw
+node bench/webgpu.mjs whisper-base-Q4_K_M.gguf silero_vad.onnx.gz en immediate.raw
+node bench/webgpu.mjs canary-180m-flash-Q4_K_M.gguf silero_vad.onnx.gz en immediate.raw
+node bench/webgpu.mjs cohere-transcribe-2.0-nano-Q4_K_M.gguf silero_vad.onnx.gz en immediate.raw
+node bench/webgpu.mjs parakeet-tdt-0.6b-v3-Q4_K_M.gguf silero_vad.onnx.gz auto immediate.raw
+node bench/webgpu.mjs canary-1b-v2-Q4_K_M.gguf silero_vad.onnx.gz en immediate.raw
+```
+
+For GGUF models, `BACKENDS=encoder,gpu` compares a WebGPU encoder with WASM decoding against a WebGPU encoder with GPU decoding. Add `LIVE=0 PACE=0` to measure processing time without live drafts. The default `BACKENDS=wasm,gpu` compares CPU inference against the current GPU path.
+
+Set `BACKENDS=wasm` or `BACKENDS=gpu` to isolate a backend, `RUNS=5` to change the run count or `PACE=0` to measure processing time by sending all frames immediately. In unpaced mode use elapsed time, since Stop is queued before the worker has processed the clip. With `BACKENDS=gpu`, use `TELL_GPU_FAULT=setup` to withhold the shader or `TELL_GPU_FAULT=loss` to destroy the test device after one pass. For the GGUF decoder, `TELL_GPU_FAULT=decoder` destroys the device after its first token batch. All fault tests expect CPU recovery.
+
 ### Accelerated WASM
 
-All six engines share the [runtime](docs/engine/runtimes.js). It selects `stt-dot.wasm` when the browser supports the WebAssembly relaxed SIMD byte dot product and falls back to `stt.wasm` otherwise. Both builds use the same weights, preview scheduling rules and final decoder.
+All six engines share the [runtime](docs/engine/runtimes.js). For CPU inference it selects `stt-dot.wasm` when the browser supports the WebAssembly relaxed SIMD byte dot product and falls back to `stt.wasm` otherwise. Both builds use the same weights, preview scheduling rules and final decoder.
 
 The [matrix kernel](blood/dot.c) computes up to four rows and sixteen outputs at once. It consumes the packed activations directly. Q4 weights fit in the instruction’s seven-bit input. For Q8 it splits the high bit from the other seven, then recombines the two sums. The kernel preserves the scale and rounding order. The [Blood patch](blood/dot.patch) and [linker wrapper](blood/link-dot.sh) accelerate groups of 32 through 4,096 weights in multiples of 32. Other sizes keep the portable calculation. In the English TinyASR pack most weights use groups of 64. The kernel accumulates both halves as integers before applying the shared scale once.
 
-### Browser latency
+### Earlier WASM browser latency
 
 Headless Chromium played the same 6.14 s synthetic English travel request through a simulated microphone on an Apple M1 Max. The browser used local copies of the verified weights. Live results are medians of three completed recordings per engine. Model loading finished before playback. All six engines use the accelerated build for the live timings. The pause-only browser column comes from earlier portable runs, one recording per engine and three for Whisper. TinyASR has always shown live previews.
 
@@ -139,7 +269,9 @@ All six choices recognized “Alice Smith”. On the travel clip TinyASR sometim
 
 ### Build and benchmark
 
-To rebuild both modules, use Blood 0.0.23 and LLVM with wasm32 support. Put `clang`, `llvm-nm` and `wasm-ld` on the build path. The optimized linker wrapper uses the Blood 0.0.23 wasm32 slice ABI. Run `blood/build.sh /path/to/blood-stt` with [this upstream source revision](https://github.com/forktheseguys/blood-stt/tree/31197d868e3adea8fa105a90e8cd4e63454e080d). The script builds in a temporary directory and leaves the upstream source untouched.
+To rebuild the two CPU modules, use Blood 0.0.23 and LLVM with wasm32 support. Put `clang`, `llvm-nm` and `wasm-ld` on the build path. The optimized linker wrapper uses the Blood 0.0.23 wasm32 slice ABI. Run `blood/build.sh /path/to/blood-stt` with [this upstream source revision](https://github.com/forktheseguys/blood-stt/tree/31197d868e3adea8fa105a90e8cd4e63454e080d). The script builds in a temporary directory and leaves the upstream source untouched.
+
+Build both optional JSPI modules separately with `blood/build-gpu.sh /path/to/blood-stt` using the same revision and compiler. The [GPU patch](blood/webgpu.patch) passes feature frames for all engines and language-specific token IDs for TinyASR through the [wasm32 bridge](blood/gpu.c). The first module (`stt-gpu.wasm`) supports TinyASR and the GGUF encoder benchmark. The second (`stt-decode.wasm`) also applies [the decoder patch](blood/decoder.patch) to omit the WASM GGUF decoder weights and receive token IDs instead of encoder rows. Rebuild the extension after changing the runtime.
 
 Run the [streaming benchmark](bench/stream.mjs) with a local model, detector, language code and one or more signed 16-bit little-endian mono PCM files sampled at 16 kHz. Compressed and unpacked models are supported.
 

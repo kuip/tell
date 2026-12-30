@@ -311,7 +311,7 @@ try {
     await value('full','Alice Jones')
     await empty()
     assert.equal(downloads,2)
-    console.log('Passed WASM dictation, live Clear and Insert text, review, editing, target switching and model reuse.')
+    console.log('Passed local dictation, live Clear and Insert text, review, editing, target switching and model reuse.')
   }
   assert.deepEqual(errors,[])
 } finally {

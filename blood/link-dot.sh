@@ -15,4 +15,14 @@ if [ -z "$symbol" ] || [ "$(printf '%s\n' "$symbol" | wc -l)" -ne 1 ]; then
 fi
 clang --target=wasm32 -O3 -ffp-contract=off -nostdlib -msimd128 -mrelaxed-simd \
     "-DSYMBOL=\"__wrap_$symbol\"" -c "$root/dot.c" -o dot.o
+if [ "${TELL_WEBGPU:-0}" = 1 ]; then
+    for arg do
+        case "$arg" in
+            @*) gpu=$(xargs llvm-nm < "${arg#@}" | awk '/ T .*ears\.model\.web_gpu\$/ {print $3}') ;;
+        esac
+    done
+    test -n "$gpu"
+    clang --target=wasm32 -O3 -nostdlib "-DSYMBOL=\"__wrap_$gpu\"" -c "$root/gpu.c" -o gpu.o
+    set -- "$@" --wrap="$gpu" gpu.o
+fi
 exec "$TELL_LD" "$@" --wrap="$symbol" dot.o

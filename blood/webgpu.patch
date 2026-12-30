@@ -1,0 +1,183 @@
+--- a/ears/session.blood
++++ b/ears/session.blood
+@@ -16,2 +16,2 @@
+-/// The open sentence is heard again after this much new sound (0.8 s), or later on a slow machine.
+-const REFRESH: i64 = 12800
++/// Full-context GPU refresh, subject to the measured processing gap.
++const REFRESH: i64 = 5120
+@@ -124,1 +124,1 @@
+-        done: false, unfinished: false, turn0: 0, last_end: 0.0, ended: true, shown: "", over: false, one_pass: false, silent: false,
++        done: false, unfinished: false, turn0: 0, last_end: 0.0, ended: true, shown: "", over: false, one_pass: true, silent: false,
+--- a/ears/model.blood
++++ b/ears/model.blood
+@@ -567,8 +567,40 @@
+ @derive(std.Default)
+ pub struct Heard { pub rows: Vec<f32> = Vec.new(), pub n: u64 = 0, pub tokens: Vec<Token> = Vec.new(), pub lang: Option<u64> = .None }
+ 
++// The linker supplies the WebGPU bridge. Zero rows requests CPU fallback.
++@inline(never)
++pub fn web_gpu(features: [f32], ids: [u32], mut rows: [f32], mut result: [u32], lang: u32) {
++    result[0] = 0
++}
++
++fn Model.gpu(m: Model, audio: [f32], lang: u64, search: bool) -> Option<Heard> needs { std.tasks.Tasks } {
++    let t = ears.fbank.num_frames(audio.len())
++    if t < 16 || t > 3200 { return .None }
++    let feats = m.fb.frames(audio, 0, 0, t)
++    let cap = (t + 3) / 4
++    let rows = Vec.filled<f32>(cap * 512, 0.0)
++    let result = Vec.filled<u32>(if search { 2 + 2 * cap } else { 1 }, 0)
++    web_gpu(feats, m.outs[lang].ids, mut rows, mut result, lang.to_u32())
++    let n = result[0].to_u64()
++    if n == 0 || n > cap { return .None }
++    rows.truncate(n * 512)
++    let tokens = Vec.new<Token>()
++    if search {
++        if result[1] == 4294967295u32 { tokens = m.written(rows, n, lang, 4) }
++        else {
++            for i in 0..result[1].to_u64() {
++                tokens.push(Token { id: result[2 + i * 2], frame: result[3 + i * 2].to_u64(), logp: 0.0 })
++            }
++        }
++    }
++    .Some(Heard { rows, n, tokens, lang: .Some(lang) })
++}
++
+ /// In the best of several languages.
+ pub fn Model.full_among(m: Model, audio: [f32], langs: [u64], beam: u64) -> Heard needs { std.tasks.Tasks } {
++    if langs.len() == 1 && beam == 4 {
++        if m.gpu(audio, langs[0], true) is .Some(h) { return h }
++    }
+     let best = Heard {}
+     if langs.len() == 1 { best.lang = .Some(langs[0]) }
+     let score: f32 = -2000000000.0
+@@ -593,6 +625,11 @@
+ /// How likely it is that the speaker has finished; None without the head or without sound.
+ pub fn Model.finished(m: Model, audio: [f32], lang: u64) -> Option<f32> needs { std.tasks.Tasks } {
+     if m.head is .None { return .None }
++    if m.gpu(audio, lang, false) is .Some(h) {
++        let mem = m.memory(lang)
++        let toks = m.greedy(h.rows, h.n, lang, mut mem, 0)
++        return m.finished_after(h.rows, h.n, toks)
++    }
+     let .Some((enc, te)) = m.encode(audio, lang) else { return .None }
+     let mem = m.memory(lang)
+     let toks = m.greedy(enc, te, lang, mut mem, 0)
+--- a/ears/fast.blood
++++ b/ears/fast.blood
+@@ -443,26 +443,12 @@
+ pub fn Ear.hear(m: Ear, sound: [f32]) -> (Vec<f32>, u64) needs { ears.card.Cards, std.tasks.Tasks } {
+     let d = m.d
+     let bands = m.sounds(sound)
+-    if m.card.len() > 0 {
+-        if ears.card.Cards.run(m.card[0], bands, sound.len() / HOP) is .Some(rows) { return (rows, rows.len() / d) }
+-        return (Vec.new(), 0)
+-    }
+-    let x = m.sub[0].run(bands, sound.len() / HOP, m.bands.len())
+-    let t = x.len() / d
+-    if m.grow != 1.0 { ears.num.scale(mut x, m.grow) }
+-    // how frames are told apart, one way or the other
+-    let far: Vec<f32> = []
+-    let by: Vec<f32> = []
+-    if m.layers[0].turned.len() > 0 { by = turns(0, t, d / m.layers[0].turned[0].heads) } else { far = ears.card.waves(t, d) }
+-    for l in m.layers {
+-        l.first.add_to(mut x, t, d)
+-        for a in l.attn { a.add_to(mut x, t, d, far) }
+-        for a in l.turned { a.add_to(mut x, t, d, by) }
+-        l.conv.add_to(mut x, t, d)
+-        l.second.add_to(mut x, t, d)
+-        for n in l.norm { n.run(mut x) }
+-    }
+-    (x, t)
++    // WebGPU owns the encoder. The worker reloads the CPU module on failure.
++    let t = (sound.len() / HOP + DOWN - 1) / DOWN
++    let rows = Vec.filled<f32>(t * d, 0.0)
++    let status = Vec.filled<u32>(1, 0)
++    ears.model.web_gpu(bands, [], mut rows, mut status, 0)
++    (rows, t)
+ }
+ 
+ /// One step of the decoder after piece `id`; gives its part of the joint.
+@@ -622,38 +608,7 @@
+     let d = g.setting("$s.d_model", 32, 4096)?
+     if d % 32 != 0 { fail ears.tensors.shape() }
+     let bins = g.setting("stt.frontend.num_mels", 8, 512)?
+-    let place = ears.card.Cards.load(g, b, s)
+-    let card = std.mem.take(mut place.card)
+-    if card.len() > 0 { return Ear { window: window(), turn: ears.fbank.turns(), bands: bands_of(bins, FFT), grow: 1.0, sub: [], layers: [], card, away: "", d } }
+-    let which: Vec<u64> = []
+-    for l in 0..g.setting("$s.n_layers", 1, 128)? { which.push(l) }
+-    let read = std.tasks.par_map_dynamic(which, 1) { l => found(g, b, s, l, d) }
+-    let layers: Vec<Layer> = []
+-    for i in 0..read.len() {
+-        if read[i].wrong != "" { fail ears.tensors.Wrong { why: read[i].wrong.clone() } }
+-        layers.append_move(std.mem.take(mut read[i].layer))
+-    }
+-    let e = "enc.pre_encode"
+-    let ch = g.setting("$s.subsampling_channels", 8, 4096)?
+-    let deep: Vec<Deep> = []
+-    for i in [2u64, 5] {
+-        deep.push(Deep {
+-            w: ears.num.transpose(g.vec(b, "$e.conv.$i.weight", ch * 9)?, ch, 9),
+-            b: g.vec(b, "$e.conv.$i.bias", ch)?,
+-            mix: g.linear(b, "$e.conv.${i + 1}", ch, ch)?,
+-        })
+-    }
+-    Ear {
+-        window: window(),
+-        turn: ears.fbank.turns(),
+-        bands: bands_of(bins, FFT),
+-        grow: if g.number("$s.xscaling", 0.0) > 0.0 { d.to_f32().sqrt() } else { 1.0 },
+-        sub: [Sub { ch, bent: g.word("$s.subsampling_act", "relu") == "silu", first: g.linear(b, "$e.conv.0", ch, 9)?, deep, out: g.linear(b, "$e.out", d, ch * (bins / DOWN))? }],
+-        layers,
+-        card: Vec.new(),
+-        away: place.wrong,
+-        d,
+-    }
++    Ear { window: window(), turn: ears.fbank.turns(), bands: bands_of(bins, FFT), grow: 1.0, sub: [], layers: [], card: [], away: "", d }
+ }
+ 
+ fn hz(ratio: f64, m: f64) -> f64 { if m < 15.0 { m * 200.0 / 3.0 } else { 1000.0 * ((m - 15.0) * ratio).exp() } }
+--- a/ears/whisper.blood
++++ b/ears/whisper.blood
+@@ -90,19 +90,12 @@
+ fn Whisper.encode(m: Whisper, sound: [f32], rest: u64) -> (Vec<f32>, u64) needs { ears.card.Cards, std.tasks.Tasks } {
+     let d = m.d
+     let n = std.num.min(sound.len() / HOP + rest, FULL) / 2 * 2
+-    let bins = m.bands.len()
+     let bands = m.listen(sound, n)
+-    let x = m.ear[0].first.apply(ears.vad.im2col(bands, n, bins, n, 1), n)
+-    ears.num.gelu(mut x)
+     let t = n / 2
+-    let y = m.ear[0].second.apply(ears.vad.im2col(x, n, d, t, 2), t)
+-    ears.num.gelu(mut y)
+-    ears.num.add(mut y, m.ear[0].places[..t * d])
+-    for l in m.ear[0].layers {
+-        l.hear(mut y, t, d, m.heads)
+-    }
+-    m.ear[0].last.run(mut y)
+-    (y, t)
++    let rows = Vec.filled<f32>(t * d, 0.0)
++    let status = Vec.filled<u32>(1, 0)
++    ears.model.web_gpu(bands, [], mut rows, mut status, 0)
++    (rows, t)
+ }
+ 
+ fn Whisper.step(m: Whisper, id: u64, at: u64, mut desk: ears.writer.Desk) -> Vec<f32> needs { std.tasks.Tasks } {
+@@ -250,15 +243,7 @@
+     let place = ears.card.Cards.load(g, b, "stt.whisper.encoder")
+     let card = std.mem.take(mut place.card)
+     let ear: Vec<Ear> = []
+-    if card.len() == 0 {
+-        ear.push(Ear {
+-            first: g.floats(b, "enc.conv.0", d, 3 * bins)?,
+-            second: g.linear(b, "enc.conv.1", d, 3 * d)?,
+-            places: g.vec(b, "enc.pos_emb.weight", places * d)?,
+-            layers: ears.writer.blocks(g, b, "enc.blocks", "stt.whisper.encoder", hears, d, g.setting("stt.whisper.encoder.ffn_dim", 32, 16384)?, false)?,
+-            last: ears.fast.Norm.load(g, b, "enc.final_norm", d)?,
+-        })
+-    }
++    // The browser reads encoder weights directly from the GGUF buffer.
+     let writer: Vec<ears.writer.Writer> = []
+     let pieces: Vec<ears.linear.Linear> = []
+     if card.len() == 0 {

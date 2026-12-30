@@ -30,7 +30,7 @@ test-results/
 *.wav
 *.aiff
 
-# Build scratch files. The two WASM modules in docs/vendor ship with the demo.
+# Build scratch files. The WASM modules in docs/vendor ship with the demo.
 /build/
 /tmp/
 *.o

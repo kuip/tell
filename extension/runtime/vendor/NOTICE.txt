@@ -7,3 +7,15 @@ TinyASR models are fetched on demand from TelegramMessenger/TinyASR.
 https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239
 See the model card for training data and attribution. Silero VAD is MIT licensed.
 https://github.com/snakers4/silero-vad/blob/master/LICENSE
+
+Tell's WebGPU implementation adapts the Metal kernels, Zipformer graph,
+RNN-T search and TZF reader from tinyasr.blood by Mahimai Raja J.
+https://github.com/mahimairaja/tinyasr.blood/tree/4bb8cb6bc3c6c031d87e17141e7be017ef6de11a
+See tinyasr.NOTICE and the Apache License 2.0 in blood-stt/LICENSE.
+Tell uses WGSL, one utterance per dispatch graph, its own memory layout,
+and the language-specific vocabulary selected by blood-stt.
+
+Tell's GGUF graphs and WGSL kernels adapt the Whisper and FastConformer
+encoders, Transformer and TDT decoders and GGML layouts in blood-stt.
+https://github.com/forktheseguys/blood-stt/tree/31197d868e3adea8fa105a90e8cd4e63454e080d
+See blood-stt/NOTICE and blood-stt/LICENSE (Apache License 2.0).

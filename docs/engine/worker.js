@@ -1,21 +1,20 @@
-import {runtime, blood, bloodFile} from './runtimes.js'
+import {recognize} from './recognition.js'
 
 let session, recording
 function partial(text) { postMessage({type:'partial', recording, text}) }
 
-async function load(data) {
-  const response = await fetch(new URL('../vendor/' + bloodFile() + '.wasm', import.meta.url))
-  if (!response.ok) throw Error('Cannot load the speech runtime.')
-  const x = await runtime(await response.arrayBuffer())
-  return blood(x, data, partial)
+// The GPU can suspend tell_step. Serialize incoming frames, Stop, Cancel
+// and subsequent recordings so none can re-enter a suspended decoder.
+let pending = Promise.resolve()
+self.onmessage = ({data}) => {
+  pending = pending.then(() => handle(data))
 }
-
-self.onmessage = async ({data}) => {
+async function handle(data) {
   try {
     switch (data.type) {
       case 'load':
-        session = await load(data)
-        postMessage({type: 'ready'})
+        session = await recognize(data, partial)
+        postMessage({type: 'ready', gpu:session.stats})
         break
       case 'start':
         recording = data.recording
@@ -26,10 +25,10 @@ self.onmessage = async ({data}) => {
         // The worker and the page have different time origins. Keep all audio
         // but skip speculative work while more than three frames behind.
         const lag = performance.timeOrigin + performance.now() - data.captured
-        session.push(data.chunk, lag <= 120)
+        await session.push(data.chunk, lag <= 120)
         break
       }
-      case 'stop': postMessage({type: 'final', recording, text: session.finish()}); break
+      case 'stop': postMessage({type: 'final', recording, text: await session.finish(), gpu:session.stats}); break
     }
   } catch (error) {
     postMessage({type: 'error', recording, message: error.message})
