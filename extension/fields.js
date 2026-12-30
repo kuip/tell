@@ -83,7 +83,7 @@
     const id = token()
     const type = field.type
     const range = hasSelection.has(type) ? [field.selectionStart,field.selectionEnd] : null
-    active = {id,field,type,range,expected:field.value}
+    active = {id,field,type,range,expected:field.value,openingUntil:performance.now()+500}
     send({kind:'pick',target:{id,type,...promptFor(field),min:field.min,max:field.max}})
   }
 
@@ -130,6 +130,9 @@
     button {pointer-events:auto;position:fixed;display:grid;place-items:center;cursor:pointer;
       box-sizing:border-box;padding:0;border:1px solid #dcd7ff;border-radius:50%;
       color:#5636d9;background:#f5f3ff;box-shadow:0 1px 3px #34278020}
+    @media (prefers-color-scheme:dark) {
+      button {border-color:#7969b9;color:#c9bfff;background:#322c57;box-shadow:0 1px 3px #080a1740}
+    }
     button:hover,button:focus-visible,button[aria-expanded=true] {background:#5737e5;color:white;border-color:#5737e5}
     button:focus-visible {outline:2px solid #9783fb;outline-offset:2px}
     button[hidden] {display:none}
@@ -138,6 +141,11 @@
   `
   const buttons = document.createElement('div')
   root.append(style,buttons)
+  // A microphone lives outside the site's search popup. Keep its press
+  // and release together even when docking moves the popup under the mouse.
+  for (const type of ['pointerdown','pointerup','mousedown','mouseup','click']) {
+    buttons.addEventListener(type,e=>e.stopPropagation())
+  }
   const controls = new Map()
   function release() {
     if (current) send({kind:'release',owner:current.owner,id:current.id})
@@ -172,11 +180,12 @@
     if (m.kind==='pick') {
       release()
       current = {...m.target,owner:m.owner}
-      panel?.postMessage({kind:'target',target:current})
+      if (panel) panel.postMessage({kind:'target',target:current})
+      else send({kind:'connectPanel'})
     }
     if (m.kind==='lost' && current?.id===m.id) {
       release()
-      panel?.postMessage({kind:'close'})
+      panel?.postMessage({kind:'lost',id:m.id})
     }
     if (m.kind==='escape') panel?.postMessage({kind:'escape'})
     reply(true)
@@ -229,9 +238,18 @@
         b.setAttribute('aria-expanded',String(active?.field===field))
       }
     }
-    if (active && (!eligible(active.field) || !visible(active.field))) {
-      send({kind:'lost',id:active.id})
+    if (active) {
+      const {field,type,id,openingUntil} = active
+      const valid = eligible(field) && field.type===type
+      if (valid && visible(field)) return
+      // Docking animates the viewport width. Allow a temporarily hidden
+      // control to reappear, but never follow a replacement DOM node.
+      if (valid && performance.now()<openingUntil) {
+        if (!active.recheck) active.recheck=setTimeout(refresh,Math.ceil(openingUntil-performance.now()))
+        return
+      }
       active=null
+      send({kind:'lost',id})
     }
   }
   let pending=false
@@ -256,6 +274,9 @@
     path.setAttribute('stroke-linecap','round')
     svg.append(path)
     b.append(svg)
+    b.onpointerdown=e=>{
+      if (e.isTrusted && e.button===0) b.setPointerCapture(e.pointerId)
+    }
     // Open on press so the button doesn't take the caret and Chrome can
     // finish the pointer interaction in the form after docking the panel.
     b.onmousedown=e=>{

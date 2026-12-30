@@ -79,6 +79,7 @@ export async function dock(page,extensionUrl,onDownload) {
   // The native panel slides into place before it accepts pointer input.
   await delay(300)
   return {evaluate,wait,click,
+    colorScheme:value=>send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value}]}),
     fill:text=>evaluate((doc,text)=>{
       const field=doc.getElementById('words')
       field.value=text

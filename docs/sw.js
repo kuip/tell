@@ -1,6 +1,6 @@
 // Cache only this project's static shell. The model loader owns verified weights.
 const prefix = 'tell-shell-' + self.registration.scope
-const name = prefix + 'v12'
+const name = prefix + 'v13'
 const files = ['./','index.html','mark.svg','manifest.webmanifest','style.css','app.js',
   'core/fields.js','engine/catalog.js','engine/mic.js','engine/models.js','engine/speech.js',
   'engine/recognition.js','engine/zipformer.js','engine/webgpu.js',

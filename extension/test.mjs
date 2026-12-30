@@ -86,9 +86,28 @@ try {
     if (style('.stage').display!=='grid' || style('#record').backgroundImage==='none' ||
         style('.config').display!=='grid' || style('#close svg').stroke==='none') return false
     const icons=['.brand svg path','#wave path','#record svg','#close svg','#insert svg','#undo svg']
+    const button=doc.querySelector('#record').getBoundingClientRect()
+    const mic=doc.querySelector('#record svg').getBoundingClientRect()
+    if (Math.abs((button.left+button.right)-(mic.left+mic.right))>1 ||
+        Math.abs((button.top+button.bottom)-(mic.top+mic.bottom))>1) return false
     return icons.every(selector=>doc.querySelector(selector)?.getBoundingClientRect().width>0) &&
       doc.querySelectorAll('#wave path').length===29 && !doc.querySelector('img')
   }))
+  // Switch the system preference while the same field and selection are active.
+  const palette=async scheme=>{
+    await panel.colorScheme(scheme)
+    return panel.evaluate(doc=>['html','header','select','textarea','dialog'].map(selector=>{
+      const style=doc.defaultView.getComputedStyle(doc.querySelector(selector))
+      return [style.backgroundColor,style.color]
+    }))
+  }
+  const light=await palette('light')
+  const dark=await palette('dark')
+  light.forEach(([bg,fg],i)=>{
+    assert.notEqual(bg,dark[i][0])
+    assert.notEqual(fg,dark[i][1])
+  })
+  assert.deepEqual(await palette('light'),light)
   const selected=text=>panel.wait((doc,name)=>doc.querySelector('#field').textContent===name,text)
   const apply=async text=>{
     await panel.fill(text)
@@ -215,7 +234,38 @@ try {
   await selected('Dynamic')
   await apply('Added')
   await value('live','Added')
+  await panel.fill('Keep this draft')
   await field('live').evaluate(e=>e.remove())
+  await panel.wait(doc=>doc.querySelector('#record').disabled && doc.querySelector('#field').textContent==='Select a field')
+  assert.ok(await panel.evaluate(doc=>doc.querySelector('#insert').disabled && doc.querySelector('#words').value==='Keep this draft'))
+  await clickMic(field('full'))
+  await selected('Full name')
+  assert.equal(await panel.evaluate(doc=>doc.querySelector('#words').value),'Keep this draft')
+  await panel.close()
+  await restored()
+  // Search popups can dismiss on an outside click or temporarily hide
+  // their input when the side panel animates the viewport width.
+  await page.evaluate(()=>{
+    const popup=document.createElement('div')
+    popup.innerHTML='<label>Quick search<input id="quick" role="combobox"></label>'
+    document.body.prepend(popup)
+    const input=popup.querySelector('input')
+    const hide=e=>{if (!popup.contains(e.target)) popup.remove()}
+    for (const type of ['pointerdown','mousedown','mouseup','click']) document.addEventListener(type,hide)
+    window.addEventListener('resize',()=>{
+      input.style.display='none'
+      setTimeout(()=>input.style.display='',120)
+    },{once:true})
+  })
+  await clickMic(field('quick'))
+  const quick=await opening()
+  await quick.wait(doc=>doc.querySelector('#field').textContent==='Quick search')
+  await quick.fill('Test')
+  await quick.click('insert')
+  await value('quick','Test')
+  await field('quick').evaluate(e=>e.replaceWith(e.cloneNode()))
+  await quick.wait(doc=>doc.querySelector('#record').disabled)
+  await quick.close()
   await restored()
   const child=page.frames().find(f=>f.url()==='https://sub.example/')
   await clickMic(child.locator('#child'))

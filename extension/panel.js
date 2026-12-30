@@ -74,8 +74,8 @@ function changeTarget(next) {
   reader.stop()
   if (phase!=='idle') mic.cancel()
   if (el('manage').open) el('manage').close()
+  if (target) words.value=''
   target=next
-  words.value=''
   writing=undo=false
   el('field').textContent=next.label
   el('hint').textContent=({
@@ -87,6 +87,17 @@ function changeTarget(next) {
   update()
   describe()
   if (autoRead.checked && !document.hidden) reader.speak(target)
+}
+function clearTarget() {
+  reader.stop()
+  if (phase!=='idle') mic.cancel()
+  target=null
+  writing=undo=insertOnStop=false
+  el('field').textContent='Select a field'
+  el('hint').textContent='Choose the microphone beside a field or press Alt+V in it.'
+  el('permission').hidden=true
+  status('The page changed. Select a field again.')
+  update()
 }
 function formatted(phrase) {
   const text=phrase.trim()
@@ -106,7 +117,7 @@ async function apply(action) {
   writing=true
   update()
   const answer=await request(action,value)
-  if (target.id!==id) return
+  if (target?.id!==id) return
   writing=false
   if (answer?.ok) {
     undo=answer.undo
@@ -202,7 +213,8 @@ function cancel() {
 function close() {
   reader.stop()
   mic.cancel(true)
-  chrome.sidePanel.setOptions({tabId,enabled:false}).catch(()=>{})
+  if (chrome.sidePanel.close) chrome.sidePanel.close({tabId})
+  else chrome.runtime.sendMessage({kind:'closePanel',tabId})
 }
 function escape() {
   if (reader.active) reader.stop()
@@ -247,9 +259,9 @@ async function init() {
     if (!enabled) reader.stop()
     else if (!read.disabled) reader.speak(target)
   })
-  const page=chrome.tabs.connect(tabId,{frameId:0,name:'tell'})
-  page.onMessage.addListener(message=>{
+  function receive(message) {
     if (message.kind==='target') changeTarget(message.target)
+    if (message.kind==='lost' && message.id===target?.id) clearTarget()
     if (message.kind==='focus' && autoRead.checked && !read.disabled && !document.hidden) {
       reader.stop()
       focusId=message.id
@@ -257,9 +269,26 @@ async function init() {
     }
     if (message.kind==='stopFocus' && message.id===focusId) reader.stop()
     if (message.kind==='escape') escape()
-    if (message.kind==='close') close()
+  }
+  let page
+  function connect() {
+    if (page) return
+    page=chrome.tabs.connect(tabId,{frameId:0,name:'tell'})
+    page.onMessage.addListener(receive)
+    page.onDisconnect.addListener(()=>{
+      const failed=chrome.runtime.lastError
+      page=null
+      // A navigation can replace the entire form. Never carry drafts to
+      // the next document or disable the dock while it is opening.
+      words.value=''
+      clearTarget()
+      if (failed) status('Reload the form and select a field again.')
+    })
+  }
+  chrome.runtime.onMessage.addListener((message,sender)=>{
+    if (message.kind==='connectPanel' && sender.tab?.id===tabId && sender.frameId===0) connect()
   })
-  page.onDisconnect.addListener(close)
+  connect()
   read.onclick=()=>reader.active?reader.stop():reader.speak(target)
   engine.onchange=()=>{
     try {localStorage.setItem('tell-engine',engine.value)} catch {}

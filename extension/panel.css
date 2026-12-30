@@ -1,19 +1,19 @@
-:root {background:white}
+:root {background:var(--surface)}
 body {display:flex;flex-direction:column;min-height:100vh;position:relative}
 [hidden] {display:none!important}
 header,footer {padding:12px 20px}
-header {background:#fbfaff}
+header {background:var(--header)}
 .brand {font-size:24px;letter-spacing:-1px}
 .brand svg {width:29px;height:29px}
 #close,#settings {padding:7px}
-#close:hover,#settings:hover {background:#efebff}
+#close:hover,#settings:hover {background:var(--tint)}
 .auto {display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;margin:0 12px 0 auto}
 .auto input {all:revert;width:15px;height:15px;cursor:pointer;accent-color:var(--purple);margin:0}
 .fieldTitle {display:flex;align-items:center;gap:8px}
-#read {flex:none;color:var(--purple);background:#f3f0ff;border-radius:50%;width:32px;height:32px}
-#read:hover:enabled {background:#e5deff}
+#read {flex:none;color:var(--purple);background:var(--tint);border-radius:50%;width:32px;height:32px}
+#read:hover:enabled {background:var(--tint-hover)}
 #read:not(.reading) svg:last-child,#read.reading svg:first-child {display:none}
-#readError {font-size:13px;color:#b72247;margin-top:7px}
+#readError {font-size:13px;color:var(--error);margin-top:7px}
 main {padding:20px 21px 16px;overflow:hidden}
 h1 {font-size:25px;margin:3px 0 0;line-height:1.25;overflow-wrap:anywhere;letter-spacing:-.03em}
 .caption,.hint,footer span {font-size:13px;color:var(--muted)}
@@ -25,18 +25,17 @@ h1 {font-size:25px;margin:3px 0 0;line-height:1.25;overflow-wrap:anywhere;letter
 progress {display:block;width:80%;margin:-9px auto 15px}
 #permission {display:flex;margin:-8px auto 14px}
 .config {grid-template-columns:1.1fr 1fr;gap:10px;padding-top:17px}
-.config label {position:relative}
-.config label::after {content:"";position:absolute;right:12px;bottom:18px;width:6px;height:6px;border:solid #566076;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none}
-select {font-size:14px;padding:9px 25px 9px 10px;min-height:41px;background-image:none}
+.config label::after {right:12px;bottom:18px}
+select {font-size:14px;padding:9px 25px 9px 10px;min-height:41px}
 .transcript {margin-top:15px}
 .transcript label {font-size:15px;font-weight:600}
-textarea {background:#fafbfe;resize:vertical;font-size:15px;min-height:88px;margin:4px 0 10px}
-#insert {padding:10px 15px;background:var(--purple);color:white;border-radius:10px}
-#insert:hover:enabled {background:#4321d6}
-#insert:disabled {color:#5a39d9;background:#ece8ff;opacity:1}
+textarea {background:var(--transcript);resize:vertical;font-size:15px;min-height:88px;margin:4px 0 10px}
+#insert {padding:10px 15px;background:var(--primary);color:white;border-radius:10px}
+#insert:hover:enabled {background:var(--primary-hover)}
+#insert:disabled {color:var(--purple);background:var(--inactive);opacity:1}
 #models,#done,#permission,#cancel {color:var(--purple)}
 .hint {margin:14px 0 5px}
-footer.row {margin:auto 0 0;border-top:1px solid #edf0f6}
+footer.row {margin:auto 0 0;border-top:1px solid var(--divider)}
 footer button {font-size:13px}
 dialog {padding:18px;max-height:90vh}
 #files {overflow-wrap:anywhere}
