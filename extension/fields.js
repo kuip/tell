@@ -9,22 +9,82 @@
       && !/(?:password|one-time-code|cc-)/i.test(field.autocomplete)
       && !/(?:password|passcode|one.?time.?code|\bpwd\b|\botp\b|\bcvv\b|\bcvc\b|card.?number)/i.test(field.name+' '+field.id)
   }
+  const clean = text => text?.trim().replace(/\s+/g,' ') || ''
+  // A wrapping label can contain other controls or a textarea's initial text.
+  // Read only the surrounding instructions, never the controls' contents.
+  function instruction(node) {
+    if (node.nodeType===Node.TEXT_NODE) return node.data
+    if (node.nodeType!==Node.ELEMENT_NODE ||
+        node.matches('input,textarea,select,button,script,style,template,[contenteditable],[aria-hidden="true"]')) return ''
+    return Array.from(node.childNodes,instruction).join(' ')
+  }
+  function referenced(field,attribute) {
+    const ids=clean(field.getAttribute(attribute))
+    if (!ids) return ''
+    const root=field.getRootNode()
+    return clean(ids.split(' ').map(id=>root.getElementById(id)).filter(Boolean).map(instruction).join(' '))
+  }
   function label(field) {
-    const refs = field.getAttribute('aria-labelledby')?.split(/\s+/).map(id=>field.getRootNode().getElementById(id)?.textContent).join(' ')
-    return (field.getAttribute('aria-label') || refs || field.labels?.[0]?.innerText ||
-      field.placeholder || field.name || (field.type==='textarea'?'Text area':'Text field')).trim().replace(/\s+/g,' ').slice(0,90)
+    return (referenced(field,'aria-labelledby') || clean(field.getAttribute('aria-label')) ||
+      clean(Array.from(field.labels||[],instruction).join(' ')) || clean(field.placeholder) ||
+      clean(field.title) || clean(field.name) || (field.type==='textarea'?'Text area':'Text field')).slice(0,90)
+  }
+  function description(field,name) {
+    const text=referenced(field,'aria-describedby') || clean(field.getAttribute('aria-description')) ||
+      clean(field.title) || clean(field.placeholder)
+    return text.toLowerCase()===name.toLowerCase()?'':text.slice(0,500)
+  }
+
+  function promptFor(field) {
+    const name=label(field)
+    const lang=field.closest('[lang]')?.lang || document.documentElement.lang
+    return {label:name,description:description(field,name),lang}
   }
 
   let active, panel, current
+  let autoRead=false, focusTimer, focused, announced
+  function stopAnnouncement() {
+    clearTimeout(focusTimer)
+    if (announced) send({kind:'stopFocus',id:announced})
+    announced=null
+  }
+  function announce(field) {
+    stopAnnouncement()
+    focused=field
+    if (!autoRead || !field) return
+    // Skip fields passed over quickly while tabbing through a form.
+    focusTimer=setTimeout(()=>{
+      if (!autoRead || document.hidden || !field.matches(':focus') ||
+          !eligible(field) || !visible(field)) return
+      announced=token()
+      send({kind:'focus',id:announced,field:promptFor(field)})
+    },75)
+  }
+  chrome.storage.local.onChanged.addListener(changes=>{
+    if (!changes.autoRead) return
+    autoRead=changes.autoRead.newValue===true
+    if (!autoRead) stopAnnouncement()
+  })
+  chrome.storage.local.get('autoRead').then(settings=>{
+    autoRead=settings.autoRead===true
+    if (autoRead && document.hasFocus()) {
+      let field=document.activeElement
+      while (field?.shadowRoot?.activeElement) field=field.shadowRoot.activeElement
+      if (field?.matches('input,textarea')) announce(field)
+    }
+  })
   function pick(field) {
     if (!eligible(field)) return
     field.focus({preventScroll:true})
     if (!eligible(field)) return
+    // The panel announces explicit picks. Suppress the matching focus event.
+    stopAnnouncement()
+    focused=field
     const id = token()
     const type = field.type
     const range = hasSelection.has(type) ? [field.selectionStart,field.selectionEnd] : null
     active = {id,field,type,range,expected:field.value}
-    send({kind:'pick',target:{id,type,label:label(field),min:field.min,max:field.max}})
+    send({kind:'pick',target:{id,type,...promptFor(field),min:field.min,max:field.max}})
   }
 
   // Preserve the user's selection even after focus moves into the iframe.
@@ -105,6 +165,10 @@
       return reply(true)
     }
     if (window!==top) return
+    if (m.kind==='focus' || m.kind==='stopFocus') {
+      panel?.postMessage(m)
+      return reply(!!panel)
+    }
     if (m.kind==='pick') {
       release()
       current = {...m.target,owner:m.owner}
@@ -180,6 +244,7 @@
     if (controls.has(field)) return
     const b = document.createElement('button')
     b.type='button'
+    b.tabIndex=-1 // Keep Tab in the form. Alt+V opens Tell from the field.
     b.hidden=true
     const svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
     svg.setAttribute('viewBox','0 0 24 24')
@@ -234,9 +299,16 @@
   window.addEventListener('resize',refresh)
   document.addEventListener('focusin',e=>{
     const field=e.composedPath()[0]
-    if (!field.matches?.('input,textarea')) return
+    if (!e.isTrusted || !field.matches?.('input,textarea')) return
     add(field)
     refresh()
+    if (field!==focused) announce(field)
+  },true)
+  document.addEventListener('focusout',e=>{
+    if (e.composedPath()[0]===focused && document.hasFocus()) announce(null)
+  },true)
+  document.addEventListener('visibilitychange',()=>{
+    if (document.hidden) announce(null)
   })
   document.addEventListener('selectionchange',()=>{
     const field=active?.field
@@ -246,7 +318,10 @@
   })
   document.addEventListener('keydown',e=>{
     if (!e.isTrusted || e.repeat) return
-    if (e.key==='Escape' && (panel || active)) send({kind:'escape'})
+    if (e.key==='Escape') {
+      if (panel || active) send({kind:'escape'})
+      else stopAnnouncement()
+    }
     const field=e.composedPath()[0]
     if (e.altKey && e.code==='KeyV' && field.matches?.('input,textarea') && eligible(field)) {
       e.preventDefault()
@@ -255,6 +330,7 @@
     }
   },true)
   window.addEventListener('pagehide',()=>{
+    stopAnnouncement()
     if (active) send({kind:'lost',id:active.id})
     panel?.disconnect()
     panel=null

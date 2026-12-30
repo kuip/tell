@@ -29,6 +29,16 @@ Tell adds a small microphone beside editable inputs and textareas. The same six 
 4. **Stop listening** leaves the transcript in the panel for review. Edit it or type your own text, then choose **Insert text**. During live transcription, **Insert text** stops recording and inserts the final result in one step.
 5. **Clear** discards the transcript and stops any active recording. The form stays unchanged. **Undo** reverses the last insertion in the selected field. **Escape** or switching fields cancels an unfinished recording.
 
+### Hear a field description
+
+Open the gear in the Tell panel or choose **Extension options** in Chrome. Turn on **Auto-read fields on focus** to hear field labels and instructions as you click, Tab or Shift+Tab between editable inputs and textareas. The **Auto-read** shortcut in the panel controls the same setting. Tell saves it locally and leaves it off on new installs.
+
+Auto-read works with the panel closed. Moving focus leaves your draft and dictation target unchanged. Choose a field’s microphone or press **Alt+V** to change the target. Click the speaker beside the field name to read it on demand or stop playback. Tell pauses automatic reading during dictation.
+
+Tell uses [Chrome’s text-to-speech API](https://developer.chrome.com/docs/extensions/reference/api/tts) with local system voices. It tries to match the field or page language. It reads the field label and linked help text (`aria-describedby` or `aria-description`), falling back to the title or placeholder. It skips the contents of form controls. If no local voice is available, you can still dictate.
+
+### Troubleshooting
+
 If access is blocked, open **Chrome microphone settings** in the setup tab. [Allow Tell or remove its blocked entry](https://support.google.com/chrome/answer/2693767?hl=en), then choose **Try again**. On macOS, check that **System Settings → Privacy & Security → Microphone** allows Google Chrome.
 
 The extension runs on HTTP and HTTPS pages where Chrome permits it, including embedded forms. It supports text, search, telephone, URL, email, number, date and time inputs, and textareas. Passwords, disabled or read-only fields and controls marked for one-time codes or payment cards are excluded. Chrome internal pages and closed shadow roots can limit functionality.

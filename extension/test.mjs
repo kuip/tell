@@ -23,14 +23,30 @@ try {
     <style>body{margin:20px}label{display:block}input,textarea{display:block;width:280px;height:32px}
     iframe{width:450px;height:140px}header{position:fixed;right:0;top:0;width:100vw;height:8px}</style><header></header>
     ${route.request().url().includes('sub.example') ? '<label>Inside frame<input id="child"></label>' : `
-      <form><label>Full name<input id="full"></label><label>Email<input type=email id="mail"></label>
+      <form><label>Full name<input id="full" aria-describedby="help1 help2"></label>
+      <span id="help1" hidden>Include your</span><span id="help2" hidden>middle name.</span>
+      <label>Email<input type=email id="mail" title="Use a work address."></label>
       <label>Guests<input id="guests" type="number" min="1" max="8"></label>
-      <label>Notes<textarea id="notes"></textarea></label>
+      <label>Notes<textarea id="notes" aria-description="Write a short comment."></textarea></label>
       <input type=password id="password"><input readonly id="locked"><input disabled id="disabled">
       <input autocomplete=one-time-code id="pin"></form>
       <iframe src="https://sub.example/"></iframe>`}
   `}))
   await page.goto('https://form.example/')
+  await worker.evaluate(()=>{
+    globalThis.announcements=[]
+    chrome.tts.getVoices=async()=>[{voiceName:'System',lang:'en-US',remote:false}]
+    chrome.tts.speak=async text=>{globalThis.announcements.push(text)}
+    chrome.tts.stop=()=>{}
+  })
+  const spoken=()=>worker.evaluate(()=>globalThis.announcements)
+  async function expectSpeech(expected) {
+    for (let i=0;i<50;i++) {
+      if ((await spoken()).at(-1)===expected) return
+      await page.waitForTimeout(40)
+    }
+    assert.equal((await spoken()).at(-1),expected)
+  }
   const field=id=>page.locator('#'+id)
   async function focused(locator,selection) {
     const state=await locator.evaluate(e=>({
@@ -81,6 +97,28 @@ try {
   const value=async (id,v)=>page.waitForFunction(([id,v])=>document.getElementById(id).value===v,[id,v])
   await selected('Full name')
   await focused(field('full'),[6,11])
+  // Exercise the real controls without playing audio during the test.
+  await panel.evaluate(doc=>{
+    const w=doc.defaultView
+    const tts=w.chrome.tts
+    w.readings=[]
+    tts.getVoices=async()=>[
+      {voiceName:'Online',remote:true,lang:'en-US'},
+      {voiceName:'Extension',remote:false,extensionId:'another',lang:'en-US'},
+      {voiceName:'Local',remote:false,lang:'en-US'}
+    ]
+    tts.speak=async(text,options)=>{w.readings.push([text,options.voiceName])}
+    tts.stop=()=>w.readings.push('stop')
+  })
+  const readings=()=>panel.evaluate(doc=>doc.defaultView.readings)
+  const namePrompt=['Full name. Include your middle name.','Local']
+  assert.ok(await panel.evaluate(doc=>!doc.querySelector('#autoRead').checked))
+  await panel.click('read')
+  assert.deepEqual(await readings(),[namePrompt])
+  await panel.click('read')
+  assert.deepEqual(await readings(),[namePrompt,'stop'])
+  await panel.click('autoRead')
+  assert.deepEqual(await readings(),[namePrompt,'stop',namePrompt])
   assert.equal(await panel.evaluate(doc=>doc.querySelector('#engine').options.length),6)
   assert.equal(await panel.evaluate(doc=>doc.querySelector('#language').options.length),24)
   await panel.engine('parakeet')
@@ -96,6 +134,7 @@ try {
   await panel.click('record')
   const setup=await setupOpened
   await setup.waitForURL(new URL('permission.html',worker.url()).href)
+  assert.deepEqual(await readings(),[namePrompt,'stop',namePrompt,'stop'])
   assert.equal(downloads,0)
   await permission('denied')
   await setup.reload()
@@ -122,10 +161,25 @@ try {
   await clickMic(field('mail'))
   await selected('Email')
   await focused(field('mail'))
+  assert.deepEqual((await readings()).at(-1),['Email. Use a work address.','Local'])
+  await panel.fill('Unfinished draft')
+  await page.keyboard.press('Tab')
+  await focused(field('guests'))
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Guests')
+  await page.keyboard.press('Tab')
+  await focused(field('notes'))
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Notes. Write a short comment.')
+  await page.keyboard.press('Shift+Tab')
+  await focused(field('guests'))
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Guests')
+  await selected('Email')
+  assert.equal(await panel.evaluate(doc=>doc.getElementById('words').value),'Unfinished draft')
+  assert.deepEqual(await spoken(),[])
   await apply('Alex at example dot org.')
   await value('mail','alex@example.org')
   await clickMic(field('guests'))
   await selected('Guests')
+  assert.deepEqual((await readings()).slice(-2),['stop',['Guests','Local']])
   await apply('twelve')
   await panel.wait(doc=>doc.querySelector('#status').classList.contains('error'))
   assert.equal(await field('guests').inputValue(),'')
@@ -134,6 +188,7 @@ try {
   await clickMic(field('notes'))
   await selected('Notes')
   await focused(field('notes'))
+  assert.deepEqual((await readings()).at(-1),['Notes. Write a short comment.','Local'])
   await field('notes').fill('Manual edit')
   await apply('Stale')
   await panel.wait(doc=>doc.querySelector('#status').textContent.includes('changed'))
@@ -142,6 +197,10 @@ try {
   await clickMic(field('notes'))
   await panel.wait(doc=>doc.querySelector('#words').value==='')
   await focused(field('notes'),[7,11])
+  assert.deepEqual((await readings()).at(-1),['Notes. Write a short comment.','Local'])
+  await panel.click('autoRead')
+  assert.equal((await readings()).at(-1),'stop')
+  console.log('Passed local voice selection, field descriptions, automatic reading and interruption tests.')
   await apply('entry.\nSecond line.')
   await value('notes','Manual entry.\nSecond line.')
   await panel.click('undo')
@@ -166,8 +225,47 @@ try {
   await nestedPanel.fill('Subframe')
   await nestedPanel.click('insert')
   await child.waitForFunction(()=>document.querySelector('#child').value==='Subframe')
+  const optionsOpened=context.waitForEvent('page')
+  await nestedPanel.click('settings')
+  const options=await optionsOpened
+  await options.waitForURL(new URL('settings.html',worker.url()).href)
+  const toggle=options.getByRole('switch',{name:'Auto-read fields on focus'})
+  assert.equal(await toggle.isChecked(),false)
+  await toggle.check()
+  await nestedPanel.wait(doc=>doc.getElementById('autoRead').checked)
+  await options.close()
+  await page.bringToFront()
   await nestedPanel.close()
   await restored()
+  await field('full').click()
+  await expectSpeech('Full name. Include your middle name.')
+  await page.keyboard.press('Tab')
+  await expectSpeech('Email. Use a work address.')
+  await page.keyboard.press('Shift+Tab')
+  await expectSpeech('Full name. Include your middle name.')
+  await field('notes').click()
+  await expectSpeech('Notes. Write a short comment.')
+  const beforePassword=await spoken()
+  await page.keyboard.press('Tab')
+  await focused(field('password'))
+  await page.waitForTimeout(200)
+  assert.deepEqual(await spoken(),beforePassword)
+  await child.locator('#child').click()
+  await expectSpeech('Inside frame')
+  assert.equal(await page.evaluate(()=>innerWidth),width)
+  const settings=await context.newPage()
+  await settings.goto(new URL('settings.html',worker.url()).href)
+  const savedToggle=settings.getByRole('switch')
+  await settings.waitForFunction(()=>!document.querySelector('input').disabled)
+  assert.equal(await savedToggle.isChecked(),true)
+  await savedToggle.uncheck()
+  await settings.close()
+  await page.bringToFront()
+  const beforeOff=await spoken()
+  await field('mail').click()
+  await page.waitForTimeout(200)
+  assert.deepEqual(await spoken(),beforeOff)
+  console.log('Passed focus reading with the panel open and closed, Tab, Shift+Tab, clicks, frames and saved settings.')
   assert.equal(downloads,0)
   assert.ok(!errors.length,errors.join('; '))
   console.log('Passed page resizing, inline graphics, field targeting, sensitive controls, undo, validation, dynamic fields and cross-origin frame tests.')
@@ -180,6 +278,7 @@ try {
     const listening=()=>frame.wait(doc=>doc.querySelector('#record').classList.contains('live'))
     await listening()
     await focused(field('full'))
+    assert.ok(await frame.evaluate(doc=>doc.querySelector('#read').disabled))
     await clickMic(field('mail'))
     await frame.wait(doc=>doc.querySelector('#field').textContent==='Email' && doc.querySelector('#action').textContent==='Start listening')
     await value('full','')

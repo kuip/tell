@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Tell · Settings</title>
+  <link rel="stylesheet" href="runtime/style.css">
+  <style>
+    main {max-width:580px;margin:clamp(24px,10vh,100px) auto;padding:0 20px}
+    .brand svg {width:32px;height:32px}
+    h1 {font-size:32px;margin:30px 0 18px}
+    label {display:flex;align-items:center;justify-content:space-between;gap:14px;cursor:pointer;font-size:17px;color:inherit}
+    p {margin-top:12px;color:var(--muted);font-size:15px}
+    input[role=switch] {margin:0;flex:none;cursor:pointer;width:46px;height:26px;min-height:0;padding:3px;background:#858ca4;border:0;border-radius:20px}
+    input[role=switch]::before {content:"";display:block;background:white;width:20px;height:20px;border-radius:50%}
+    input[role=switch]:checked {background:var(--purple)}
+    input[role=switch]:checked::before {transform:translateX(20px)}
+    input[role=switch]:focus-visible {outline:3px solid #b1a5fa;outline-offset:3px}
+  </style>
+  <script type="module" src="settings.js"></script>
+</head>
+<body>
+  <main>
+    <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M4 17v7M12 10v20M20 4v32M28 12v16M36 16v7" stroke="#593afa" stroke-width="5"/></svg>Tell</div>
+    <h1>Settings</h1>
+    <section>
+      <label>Auto-read fields on focus<input type="checkbox" role="switch" id="readOnFocus" aria-describedby="help" disabled></label>
+      <p id="help">Hear the label and instructions when you click a field or move to it with Tab or Shift+Tab. This also works with the side panel closed.</p>
+      <p>Tell uses a local system voice and skips sensitive fields. Reading pauses during dictation.</p>
+    </section>
+  </main>
+</body>
+</html>

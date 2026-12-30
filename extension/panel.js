@@ -2,10 +2,22 @@ import {speech} from './runtime/engine/speech.js'
 import {allPacks, detector, ggufPacks, ggufFor, packFor, packs} from './runtime/engine/catalog.js'
 import {stored,removePacks} from './runtime/engine/models.js'
 import {parse} from './runtime/core/fields.js'
+import {fieldReader} from './reader.js'
+import {bindAutoRead} from './settings.js'
 
 const el = id => document.getElementById(id)
 const engine = el('engine'), language = el('language'), words = el('words'), record = el('record')
 const tabId = Number(new URL(parent.location.href).searchParams.get('tab'))
+const read=el('read'), autoRead=el('autoRead')
+let focusId
+const reader=fieldReader(chrome.tts,(active,error)=>{
+  if (!active) focusId=null
+  read.classList.toggle('reading',active)
+  read.title=active?'Stop reading':'Read field aloud'
+  read.setAttribute('aria-label',read.title)
+  el('readError').hidden=!error
+  el('readError').textContent=error||''
+})
 const names = new Intl.DisplayNames(['en'], {type:'language'})
 const mb = size => (size/1e6).toFixed(1)+' MB'
 const selected = () => packFor(language.value,engine.value)
@@ -48,6 +60,7 @@ function update() {
   for (const control of [engine,language,el('models'),words]) control.disabled=busy||writing
   if (engine.value==='parakeet') language.disabled=true
   record.disabled=!target||writing||phase==='finishing'
+  read.disabled=!target||busy||checking
   updateTranscript()
   el('undo').disabled=busy||writing||!undo
   el('cancel').hidden=!busy
@@ -58,6 +71,7 @@ function update() {
 }
 function changeTarget(next) {
   if (!next || next.id===target?.id) return
+  reader.stop()
   if (phase!=='idle') mic.cancel()
   if (el('manage').open) el('manage').close()
   target=next
@@ -72,6 +86,7 @@ function changeTarget(next) {
   })[next.type] || 'Stop to review, or press Insert text while speaking.'
   update()
   describe()
+  if (autoRead.checked && !document.hidden) reader.speak(target)
 }
 function formatted(phrase) {
   const text=phrase.trim()
@@ -116,7 +131,9 @@ async function openSetup() {
 }
 async function start() {
   if (checking) return
+  reader.stop()
   checking=true
+  read.disabled=true
   const field=target
   try {
     // Chrome can dismiss a first-use prompt in its side panel. Ask in a
@@ -127,6 +144,7 @@ async function start() {
     mic.start(engine.value,language.value)
   } finally {
     checking=false
+    update()
   }
 }
 const mic=speech({
@@ -182,11 +200,13 @@ function cancel() {
   status('Canceled. No changes made.')
 }
 function close() {
+  reader.stop()
   mic.cancel(true)
   chrome.sidePanel.setOptions({tabId,enabled:false}).catch(()=>{})
 }
 function escape() {
-  if (phase!=='idle') cancel()
+  if (reader.active) reader.stop()
+  else if (phase!=='idle') cancel()
   else close()
 }
 async function showModels() {
@@ -203,7 +223,7 @@ async function showModels() {
   el('files').textContent=rows.join('\n')
   el('remove').disabled=!count
 }
-function init() {
+async function init() {
   for (const pack of ggufPacks) engine.add(new Option(pack.title,pack.engine))
   try {
     const saved=localStorage.getItem('tell-engine')
@@ -222,13 +242,25 @@ function init() {
     el('lines').append(path)
   }
   if (!tabId) return
+  el('settings').onclick=()=>chrome.runtime.openOptionsPage()
+  await bindAutoRead(autoRead,enabled=>{
+    if (!enabled) reader.stop()
+    else if (!read.disabled) reader.speak(target)
+  })
   const page=chrome.tabs.connect(tabId,{frameId:0,name:'tell'})
   page.onMessage.addListener(message=>{
     if (message.kind==='target') changeTarget(message.target)
+    if (message.kind==='focus' && autoRead.checked && !read.disabled && !document.hidden) {
+      reader.stop()
+      focusId=message.id
+      reader.speak(message.field)
+    }
+    if (message.kind==='stopFocus' && message.id===focusId) reader.stop()
     if (message.kind==='escape') escape()
     if (message.kind==='close') close()
   })
   page.onDisconnect.addListener(close)
+  read.onclick=()=>reader.active?reader.stop():reader.speak(target)
   engine.onchange=()=>{
     try {localStorage.setItem('tell-engine',engine.value)} catch {}
     languages()
@@ -270,6 +302,7 @@ function init() {
     if (e.altKey&&e.code==='KeyV') {e.preventDefault();record.click()}
   })
   document.addEventListener('visibilitychange',async()=>{
+    if (document.hidden) reader.stop()
     if (document.hidden && phase!=='idle') cancel()
     if (document.hidden || el('permission').hidden) return
     const permission=await navigator.permissions.query({name:'microphone'}).catch(()=>null)
@@ -278,6 +311,6 @@ function init() {
       status('Microphone ready. Press Start listening.')
     }
   })
-  window.addEventListener('pagehide',()=>mic.cancel(true))
+  window.addEventListener('pagehide',()=>{reader.stop();mic.cancel(true)})
 }
 init()
