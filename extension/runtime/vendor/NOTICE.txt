@@ -1,0 +1,9 @@
+Tell's worker and audio processor adapt the TinyASR web demo by dkaraush / Telegram
+for a single active pack, separate ES modules, on-demand loading and a plain-text
+transcript. The demo is licensed under Apache License 2.0 (blood-stt/LICENSE).
+https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/web
+
+TinyASR models are fetched on demand from TelegramMessenger/TinyASR.
+https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239
+See the model card for training data and attribution. Silero VAD is MIT licensed.
+https://github.com/snakers4/silero-vad/blob/master/LICENSE

@@ -19,6 +19,28 @@ The [Pages workflow](.github/workflows/pages.yml) uses **GitHub Actions** as the
 
 Both WASM binaries ship with the site. The browser downloads models on demand. The page, manifest, worker and offline cache use relative URLs so the demo can run under a repository path such as `/tell/`.
 
+## Chrome extension
+
+Tell adds a small microphone beside editable inputs and textareas. The same six engines, language options, live previews and model manager run in an iframe in [Chrome’s side panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel). Opening Tell narrows the webpage, including fixed headers and full-width forms. Closing it restores the available width. Chrome controls the side and width. To keep the form on the left, choose **Right** in [Settings → Appearance → Side panel](https://support.google.com/chrome/answer/13156494?hl=en).
+
+1. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select [`extension/`](extension/). The folder includes the runtime and styles. For an existing installation, update the same directory and click **Reload** on Tell. See [Chrome’s installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked).
+2. Reload a form. Click a field’s microphone to focus it and open Tell. If you already selected text in the field, Tell preserves that selection for replacement. You can also press **Alt+V** in the field.
+3. Check the field name, engine, language and download size. Press **Start listening**. On first use, Tell opens a setup tab before downloading the model. Choose **Allow** in Chrome, then **Return to form** and press **Start listening** again. The setup check releases the microphone immediately.
+4. **Stop listening** leaves the transcript in the panel for review. Edit it or type your own text, then choose **Insert text**. During live transcription, **Insert text** stops recording and inserts the final result in one step.
+5. **Clear** discards the transcript and stops any active recording. The form stays unchanged. **Undo** reverses the last insertion in the selected field. **Escape** or switching fields cancels an unfinished recording.
+
+If access is blocked, open **Chrome microphone settings** in the setup tab. [Allow Tell or remove its blocked entry](https://support.google.com/chrome/answer/2693767?hl=en), then choose **Try again**. On macOS, check that **System Settings → Privacy & Security → Microphone** allows Google Chrome.
+
+The extension runs on HTTP and HTTPS pages where Chrome permits it, including embedded forms. It supports text, search, telephone, URL, email, number, date and time inputs, and textareas. Passwords, disabled or read-only fields and controls marked for one-time codes or payment cards are excluded. Chrome internal pages and closed shadow roots can limit functionality.
+
+The [content script](extension/fields.js) keeps the selection and undo value in the form’s document. The [relay](extension/relay.js) opens a tab-specific dock. The [panel](extension/panel.js) sends the final text to the selected document through Chrome’s extension messaging API. The extension checks for intervening edits, dispatches input and change events, and never submits a form. Recognition runs locally with verified weights downloaded from Hugging Face on demand. Audio and drafts stay in the panel. Extension model storage is separate from the web demo.
+
+### Extension build and tests
+
+Edit shared styles and speech code in `docs/`. Run `npm run build:extension` with Node.js 22 or newer to refresh `extension/runtime/` and create the distribution folder `build/tell-chrome/`. The build needs no package installation. The unit tests check that the bundled assets match the originals.
+
+Run `npm run test:extension` with [Playwright and Chromium](https://playwright.dev/docs/chrome-extensions) installed. The test loads `extension/` in a temporary browser profile and checks microphone setup and recovery, page resizing, graphics with image loading disabled, and form editing. Set `TELL_TEST_PACKS` as described below and `TELL_MIC_WAV` to a WAV recording of “Alice Smith” to include microphone playback and real WASM transcription. Set `TELL_EXTENSION_DIR` to test an extracted package.
+
 ## Browser runtime comparison
 
 **TinyASR** is the default. It has the smallest download and showed the first words soonest in the English browser test. **Whisper Base** used the least processing time on the travel clip and supports the most languages. **Canary Flash** showed its first words about as quickly as Whisper. Use the language menu to check which languages each model covers. Parakeet chooses its own language automatically.
@@ -137,7 +159,7 @@ The web demo runs as a static site with no backend, API key or build step.
 
 1. **Web demo** — Test real recognition, form controls, language packs, microphone denial and keyboard operation. Expand to rich text, time, range and radio controls. Add localized parsers, automatic language detection and separate shortcuts for literal dictation and commands.
 2. **SDK** — Expose a small JavaScript API to attach Tell to an existing form. Support custom controls and framework-managed inputs. Keep the demo as the SDK integration test.
-3. **Extension** — Add a Manifest V3 host with user-initiated access, per-site settings, frame and shadow DOM support, and a Native Messaging bridge to blood-stt. Filter engines by language and show whether processing is local. Any future remote provider must require explicit opt-in.
+3. **Extension** — Add per-site settings, rich text editors and an optional Native Messaging bridge for desktop inference. Any future remote provider must require explicit opt-in.
 4. **Desktop** — Reuse the native provider for system-wide dictation.
 
 ## Development

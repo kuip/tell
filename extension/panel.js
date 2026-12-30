@@ -1,0 +1,283 @@
+import {speech} from './runtime/engine/speech.js'
+import {allPacks, detector, ggufPacks, ggufFor, packFor, packs} from './runtime/engine/catalog.js'
+import {stored,removePacks} from './runtime/engine/models.js'
+import {parse} from './runtime/core/fields.js'
+
+const el = id => document.getElementById(id)
+const engine = el('engine'), language = el('language'), words = el('words'), record = el('record')
+const tabId = Number(new URL(parent.location.href).searchParams.get('tab'))
+const names = new Intl.DisplayNames(['en'], {type:'language'})
+const mb = size => (size/1e6).toFixed(1)+' MB'
+const selected = () => packFor(language.value,engine.value)
+let target, phase='idle', undo=false, revision=0, preferred='en', writing=false
+function request(action,value) {
+  return chrome.tabs.sendMessage(tabId,{kind:'edit',action,value,id:target.id},{documentId:target.owner})
+    .catch(()=>({error:'Select the field again.'}))
+}
+function status(text,error=false) {
+  revision++
+  el('status').textContent=text
+  el('status').classList.toggle('error',error)
+}
+async function describe() {
+  const id=++revision
+  const pack=selected()
+  const bytes=(await stored(pack)?0:pack.size)+(await stored(detector)?0:detector.size)
+  if (revision===id) status(bytes ? mb(bytes)+' download on first use' : 'Model saved on this device')
+}
+function languages() {
+  const auto=engine.value==='parakeet'
+  language.replaceChildren()
+  if (auto) language.add(new Option('Automatic','auto'))
+  else {
+    const codes=[...(ggufFor(engine.value)?.languages ?? packs.flatMap(p=>p.languages))]
+    codes.sort((a,b)=>names.of(a).localeCompare(names.of(b)))
+    for (const code of codes) language.add(new Option(names.of(code),code))
+    language.value=codes.includes(preferred)?preferred:'en'
+  }
+  language.disabled=auto
+}
+let insertOnStop=false
+const labels={idle:'Start listening',loading:'Cancel loading',permission:'Cancel',live:'Stop listening',finishing:'Transcribing…'}
+function updateTranscript() {
+  el('clear').disabled=writing||!words.value
+  el('insert').disabled=writing||!target||(phase!=='idle' && phase!=='live')||!words.value.trim()
+}
+function update() {
+  const busy=phase!=='idle'
+  for (const control of [engine,language,el('models'),words]) control.disabled=busy||writing
+  if (engine.value==='parakeet') language.disabled=true
+  record.disabled=!target||writing||phase==='finishing'
+  updateTranscript()
+  el('undo').disabled=busy||writing||!undo
+  el('cancel').hidden=!busy
+  record.classList.toggle('stop',busy)
+  record.classList.toggle('live',phase==='live')
+  record.setAttribute('aria-label',labels[phase])
+  el('action').textContent=labels[phase]
+}
+function changeTarget(next) {
+  if (!next || next.id===target?.id) return
+  if (phase!=='idle') mic.cancel()
+  if (el('manage').open) el('manage').close()
+  target=next
+  words.value=''
+  writing=undo=false
+  el('field').textContent=next.label
+  el('hint').textContent=({
+    email:'Try “alex at example dot com”.',date:'Try “tomorrow” or “next Friday”.',
+    number:'Say a number or type its digits.',time:'Use 24-hour time, for example 14:30.',
+    month:'Use a year and month, for example 2027-05.',week:'Use a year and week, for example 2027-W05.',
+    'datetime-local':'Use a local date and time, for example 2027-05-20T14:30.'
+  })[next.type] || 'Stop to review, or press Insert text while speaking.'
+  update()
+  describe()
+}
+function formatted(phrase) {
+  const text=phrase.trim()
+  if (target.type==='number') {
+    const numeric=text.replace(/[.!?]$/,'')
+    if (/^-?\d+(?:\.\d+)?$/.test(numeric)) return numeric
+    return parse({...target,min:target.min||'-Infinity',max:target.max||'Infinity'},text)
+  }
+  if (['date','email','textarea'].includes(target.type)) return parse(target,text)
+  return parse({type:'text'},text)
+}
+async function apply(action) {
+  if (writing || !target) return
+  const value=action==='undo'?null:formatted(words.value)
+  if (action!=='undo' && !value) return status('Check the transcript and try again.',true)
+  const id=target.id
+  writing=true
+  update()
+  const answer=await request(action,value)
+  if (target.id!==id) return
+  writing=false
+  if (answer?.ok) {
+    undo=answer.undo
+    if (undo) words.value=''
+    status(undo?'Inserted into '+target.label:'Edit undone')
+  } else status(answer?.error||'Select the field again.',true)
+  update()
+}
+const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+let checking=false
+function setupRequired() {
+  el('permission').hidden=false
+  status('Finish microphone setup in a Tell tab, then press Start listening.')
+}
+async function openSetup() {
+  setupRequired()
+  try {
+    await chrome.tabs.create({url:chrome.runtime.getURL('permission.html'),openerTabId:tabId})
+  } catch {
+    status('Could not open microphone setup. Try again.',true)
+  }
+}
+async function start() {
+  if (checking) return
+  checking=true
+  const field=target
+  try {
+    // Chrome can dismiss a first-use prompt in its side panel. Ask in a
+    // regular extension tab before downloading or initializing the model.
+    const permission=await navigator.permissions.query({name:'microphone'}).catch(()=>null)
+    if (field!==target || document.hidden) return
+    if (permission && permission.state!=='granted') return await openSetup()
+    mic.start(engine.value,language.value)
+  } finally {
+    checking=false
+  }
+}
+const mic=speech({
+  state(next) {
+    phase=next
+    if (next==='loading') {
+      insertOnStop=false
+      words.value=''
+      el('permission').hidden=true
+      status('Preparing speech model…')
+    }
+    if (next==='permission') status('Waiting for microphone permission…')
+    if (next==='live') status('Listening…')
+    if (next==='finishing') status('Finishing transcription…')
+    el('progress').hidden=true
+    record.style.removeProperty('--glow')
+    el('wave').style.transform=''
+    update()
+  },
+  progress(n) {
+    el('progress').hidden=false
+    el('progress').value=n
+    status(n<1?'Loading model · '+Math.floor(n*100)+'%':'Starting engine…')
+  },
+  level(n) {
+    if (reduced.matches) return
+    const power=Math.min(1,n*9)
+    record.style.setProperty('--glow',power*15+'px')
+    el('wave').style.transform='scaleY('+(0.65+power*0.7)+')'
+  },
+  partial(text) {
+    words.value=text
+    words.scrollTop=words.scrollHeight
+    updateTranscript()
+  },
+  result(text) {
+    words.value=text
+    updateTranscript()
+    if (!text.trim()) return status('No speech detected. Try again.',true)
+    if (insertOnStop) apply('apply')
+    else status('Review the transcript, then press Insert text.')
+  },
+  fail(message) {
+    if (/microphone access/i.test(message)) {
+      setupRequired()
+    } else status(message,true)
+  }
+})
+function cancel() {
+  mic.cancel()
+  words.value=''
+  update()
+  status('Canceled. No changes made.')
+}
+function close() {
+  mic.cancel(true)
+  chrome.sidePanel.setOptions({tabId,enabled:false}).catch(()=>{})
+}
+function escape() {
+  if (phase!=='idle') cancel()
+  else close()
+}
+async function showModels() {
+  const rows=[]
+  let count=0
+  for (const pack of allPacks) {
+    const saved=await stored(pack)
+    if (saved) count++
+    if (saved || pack===selected() || pack===detector) {
+      const title=pack.title||pack.languages.map(code=>names.of(code)).join(', ')||'Voice detector'
+      rows.push(title+' · '+mb(pack.size)+(saved?' · Saved':' · Download on use'))
+    }
+  }
+  el('files').textContent=rows.join('\n')
+  el('remove').disabled=!count
+}
+function init() {
+  for (const pack of ggufPacks) engine.add(new Option(pack.title,pack.engine))
+  try {
+    const saved=localStorage.getItem('tell-engine')
+    if (ggufFor(saved)) engine.value=saved
+    preferred=localStorage.getItem('tell-lang')||'en'
+  } catch {}
+  languages()
+  update()
+  for (let i=0; i<29; i++) {
+    const path=document.createElementNS('http://www.w3.org/2000/svg','path')
+    const t=i/28
+    path.setAttribute('d',`M0 81 C48 ${108-70*t} 68 ${7+70*t} 121 ${66+49*t}
+      C177 ${172-46*t} 192 ${10+62*t} 250 80 C312 ${160-88*t} 345 ${-38+57*t} 398 ${54+56*t}
+      C447 ${128+29*t} 467 ${61-34*t} 500 81`)
+    path.setAttribute('opacity',.36+.38*Math.sin(t*Math.PI))
+    el('lines').append(path)
+  }
+  if (!tabId) return
+  const page=chrome.tabs.connect(tabId,{frameId:0,name:'tell'})
+  page.onMessage.addListener(message=>{
+    if (message.kind==='target') changeTarget(message.target)
+    if (message.kind==='escape') escape()
+    if (message.kind==='close') close()
+  })
+  page.onDisconnect.addListener(close)
+  engine.onchange=()=>{
+    try {localStorage.setItem('tell-engine',engine.value)} catch {}
+    languages()
+    describe()
+  }
+  language.onchange=()=>{
+    preferred=language.value
+    try {localStorage.setItem('tell-lang',preferred)} catch {}
+    describe()
+  }
+  record.onclick=()=>{
+    if (phase==='idle') start()
+    else if (phase==='live') mic.stop()
+    else cancel()
+  }
+  words.oninput=updateTranscript
+  el('clear').onclick=()=>{
+    if (phase!=='idle') mic.cancel()
+    words.value=''
+    updateTranscript()
+    status('Transcript cleared.')
+  }
+  el('insert').onclick=()=>{
+    if (phase==='live') {
+      insertOnStop=true
+      mic.stop()
+    } else if (phase==='idle') apply('apply')
+  }
+  el('undo').onclick=()=>apply('undo')
+  el('close').onclick=close
+  el('cancel').onclick=cancel
+  el('models').onclick=()=>{showModels();el('manage').showModal()}
+  el('done').onclick=()=>el('manage').close()
+  el('remove').onclick=async()=>{mic.cancel(true);await removePacks();showModels();describe()}
+  el('permission').onclick=openSetup
+  document.addEventListener('keydown',e=>{
+    if (e.repeat||el('manage').open) return
+    if (e.key==='Escape') escape()
+    if (e.altKey&&e.code==='KeyV') {e.preventDefault();record.click()}
+  })
+  document.addEventListener('visibilitychange',async()=>{
+    if (document.hidden && phase!=='idle') cancel()
+    if (document.hidden || el('permission').hidden) return
+    const permission=await navigator.permissions.query({name:'microphone'}).catch(()=>null)
+    if (permission?.state==='granted' && phase==='idle') {
+      el('permission').hidden=true
+      status('Microphone ready. Press Start listening.')
+    }
+  })
+  window.addEventListener('pagehide',()=>mic.cancel(true))
+}
+init()

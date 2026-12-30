@@ -1,0 +1,46 @@
+:root {background:white}
+body {display:flex;flex-direction:column;min-height:100vh;position:relative}
+[hidden] {display:none!important}
+header,footer {padding:12px 20px}
+header {background:#fbfaff}
+.brand {font-size:24px;letter-spacing:-1px}
+.brand svg {width:29px;height:29px}
+#close {padding:7px}
+#close:hover {background:#efebff}
+main {padding:20px 21px 16px;overflow:hidden}
+h1 {font-size:25px;margin:3px 0 0;line-height:1.25;overflow-wrap:anywhere;letter-spacing:-.03em}
+.caption,.hint,footer span {font-size:13px;color:var(--muted)}
+.stage {height:138px;min-height:0;margin:4px -22px}
+#record {height:72px;width:72px}
+#record svg {height:33px;width:33px}
+.action {font-size:17px}
+.status {margin:5px 0 17px;min-height:19px}
+progress {display:block;width:80%;margin:-9px auto 15px}
+#permission {display:flex;margin:-8px auto 14px}
+.config {grid-template-columns:1.1fr 1fr;gap:10px;padding-top:17px}
+.config label {position:relative}
+.config label::after {content:"";position:absolute;right:12px;bottom:18px;width:6px;height:6px;border:solid #566076;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none}
+select {font-size:14px;padding:9px 25px 9px 10px;min-height:41px;background-image:none}
+.transcript {margin-top:15px}
+.transcript label {font-size:15px;font-weight:600}
+textarea {background:#fafbfe;resize:vertical;font-size:15px;min-height:88px;margin:4px 0 10px}
+#insert {padding:10px 15px;background:var(--purple);color:white;border-radius:10px}
+#insert:hover:enabled {background:#4321d6}
+#insert:disabled {color:#5a39d9;background:#ece8ff;opacity:1}
+#models,#done,#permission,#cancel {color:var(--purple)}
+.hint {margin:14px 0 5px}
+footer.row {margin:auto 0 0;border-top:1px solid #edf0f6}
+footer button {font-size:13px}
+dialog {padding:18px;max-height:90vh}
+#files {overflow-wrap:anywhere}
+@media(max-width:310px){.config{grid-template-columns:1fr}footer span{display:none}}
+@media(max-height:660px){.stage {height:110px}main{padding-top:10px}#record{width:60px;height:60px}textarea{height:85px}}
+@media(min-width:450px) {
+  main {padding:26px 28px 20px}
+  header,footer {padding:14px 28px}
+  .stage {height:165px;margin:5px -29px}
+  #record {width:84px;height:84px}
+  .config {gap:16px}
+  select {font-size:15px}
+  textarea {min-height:124px}
+}

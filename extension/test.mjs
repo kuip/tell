@@ -1,0 +1,220 @@
+// Playwright requires a persistent Chromium context to load an unpacked extension.
+// Use a throwaway profile and simulated microphone. No personal pages or audio.
+import assert from 'node:assert/strict'
+import {fileURLToPath} from 'node:url'
+import {dock} from './test-dock.mjs'
+const {chromium}=await import(process.env.TELL_PLAYWRIGHT || 'playwright')
+const dir=process.env.TELL_EXTENSION_DIR || fileURLToPath(new URL('.',import.meta.url))
+const audio=process.env.TELL_MIC_WAV
+const context=await chromium.launchPersistentContext('',{
+  channel:'chromium',headless:true,viewport:null,
+  args:['--window-size=1200,940','--blink-settings=imagesEnabled=false','--disable-extensions-except='+dir,'--load-extension='+dir,
+    '--use-fake-device-for-media-stream',...(audio?['--use-file-for-fake-audio-capture='+audio]:[])]
+})
+try {
+  context.setDefaultTimeout(6000)
+  const page=context.pages()[0]
+  const errors=[]
+  page.on('pageerror',error=>errors.push(error.message))
+  let downloads=0
+  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker')
+  const opening=()=>dock(page,worker.url(),()=>downloads++)
+  await page.route('https://*.example/**',route=>route.fulfill({contentType:'text/html',body:`<!doctype html>
+    <style>body{margin:20px}label{display:block}input,textarea{display:block;width:280px;height:32px}
+    iframe{width:450px;height:140px}header{position:fixed;right:0;top:0;width:100vw;height:8px}</style><header></header>
+    ${route.request().url().includes('sub.example') ? '<label>Inside frame<input id="child"></label>' : `
+      <form><label>Full name<input id="full"></label><label>Email<input type=email id="mail"></label>
+      <label>Guests<input id="guests" type="number" min="1" max="8"></label>
+      <label>Notes<textarea id="notes"></textarea></label>
+      <input type=password id="password"><input readonly id="locked"><input disabled id="disabled">
+      <input autocomplete=one-time-code id="pin"></form>
+      <iframe src="https://sub.example/"></iframe>`}
+  `}))
+  await page.goto('https://form.example/')
+  const field=id=>page.locator('#'+id)
+  async function focused(locator,selection) {
+    const state=await locator.evaluate(e=>({
+      active:e.getRootNode().activeElement===e && document.hasFocus(),
+      selection:[e.selectionStart,e.selectionEnd]
+    }))
+    assert.ok(state.active,'Expected keyboard focus on '+locator)
+    if (selection) assert.deepEqual(state.selection,selection)
+  }
+  const width=await page.evaluate(()=>innerWidth)
+  const restored=()=>page.waitForFunction(w=>innerWidth===w,width)
+
+  const clickMic=async locator=>{
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+    const box=await locator.boundingBox()
+    await page.mouse.click(box.x+box.width+16,box.y+18,{delay:90})
+  }
+  for (const id of ['password','locked','disabled','pin']) {
+    await clickMic(field(id))
+    assert.equal(await field(id).evaluate(e=>document.elementFromPoint(e.getBoundingClientRect().right+16,e.getBoundingClientRect().top+18).tagName),'FORM')
+  }
+  assert.ok(!page.frames().some(f=>f.url().includes('panel.html')))
+  await field('full').fill('Hello world')
+  await field('full').evaluate(e=>{
+    e.setSelectionRange(6,11)
+    window.events=[]
+    for (const type of ['input','change','submit']) document.addEventListener(type,event=>{if (!event.isTrusted || event.type==="submit") window.events.push(event.type)})
+  })
+  await clickMic(field('full'))
+  const panel=await opening()
+  await page.waitForFunction(w=>innerWidth<w-200,width)
+  const layout=await page.evaluate(()=>[innerWidth,document.querySelector('header').offsetWidth,document.body.offsetWidth])
+  assert.equal(layout[0],layout[1])
+  assert.ok(layout[2]<width-200)
+  assert.ok(await panel.evaluate(doc=>{
+    const style=selector=>doc.defaultView.getComputedStyle(doc.querySelector(selector))
+    if (style('.stage').display!=='grid' || style('#record').backgroundImage==='none' ||
+        style('.config').display!=='grid' || style('#close svg').stroke==='none') return false
+    const icons=['.brand svg path','#wave path','#record svg','#close svg','#insert svg','#undo svg']
+    return icons.every(selector=>doc.querySelector(selector)?.getBoundingClientRect().width>0) &&
+      doc.querySelectorAll('#wave path').length===29 && !doc.querySelector('img')
+  }))
+  const selected=text=>panel.wait((doc,name)=>doc.querySelector('#field').textContent===name,text)
+  const apply=async text=>{
+    await panel.fill(text)
+    await panel.click('insert')
+  }
+  const value=async (id,v)=>page.waitForFunction(([id,v])=>document.getElementById(id).value===v,[id,v])
+  await selected('Full name')
+  await focused(field('full'),[6,11])
+  assert.equal(await panel.evaluate(doc=>doc.querySelector('#engine').options.length),6)
+  assert.equal(await panel.evaluate(doc=>doc.querySelector('#language').options.length),24)
+  await panel.engine('parakeet')
+  assert.ok(await panel.evaluate(doc=>doc.querySelector('#language').disabled))
+  await panel.engine('blood')
+  // Use a fresh permission state and a simulated device. Auto-accepting all
+  // media requests would mask Chrome dismissing a side panel's first prompt.
+  const cdp=await context.newCDPSession(page)
+  const permission=setting=>cdp.send('Browser.setPermission',{
+    permission:{name:'microphone'},setting,origin:worker.url()
+  })
+  const setupOpened=context.waitForEvent('page')
+  await panel.click('record')
+  const setup=await setupOpened
+  await setup.waitForURL(new URL('permission.html',worker.url()).href)
+  assert.equal(downloads,0)
+  await permission('denied')
+  await setup.reload()
+  await setup.locator('#settings').waitFor()
+  assert.equal(await setup.locator('#title').textContent(),'Microphone access blocked')
+  await permission('granted')
+  await setup.locator('#grant').click()
+  await setup.getByText('Microphone ready',{exact:true}).waitFor()
+  await Promise.all([setup.waitForEvent('close'),setup.locator('#grant').click()])
+  await page.bringToFront()
+  await panel.wait(doc=>doc.querySelector('#permission').hidden)
+  await selected('Full name')
+  assert.equal(downloads,0)
+  console.log('Passed first-use setup, blocked microphone, retry and return to the selected form.')
+  await panel.fill('Discard this')
+  await panel.click('clear')
+  await panel.wait(doc=>!doc.querySelector('#words').value && doc.querySelector('#insert').disabled)
+  await value('full','Hello world')
+  await apply('Chris.')
+  await value('full','Hello Chris')
+  assert.deepEqual(await page.evaluate(()=>window.events),['input','change'])
+  await panel.click('undo')
+  await value('full','Hello world')
+  await clickMic(field('mail'))
+  await selected('Email')
+  await focused(field('mail'))
+  await apply('Alex at example dot org.')
+  await value('mail','alex@example.org')
+  await clickMic(field('guests'))
+  await selected('Guests')
+  await apply('twelve')
+  await panel.wait(doc=>doc.querySelector('#status').classList.contains('error'))
+  assert.equal(await field('guests').inputValue(),'')
+  await apply('two.')
+  await value('guests','2')
+  await clickMic(field('notes'))
+  await selected('Notes')
+  await focused(field('notes'))
+  await field('notes').fill('Manual edit')
+  await apply('Stale')
+  await panel.wait(doc=>doc.querySelector('#status').textContent.includes('changed'))
+  await value('notes','Manual edit')
+  await field('notes').evaluate(e=>e.setSelectionRange(7,11))
+  await clickMic(field('notes'))
+  await panel.wait(doc=>doc.querySelector('#words').value==='')
+  await focused(field('notes'),[7,11])
+  await apply('entry.\nSecond line.')
+  await value('notes','Manual entry.\nSecond line.')
+  await panel.click('undo')
+  await value('notes','Manual edit')
+  await page.evaluate(()=>{
+    const el=document.createElement('input')
+    el.id='live'
+    el.setAttribute('aria-label','Dynamic')
+    document.body.append(el)
+  })
+  await clickMic(field('live'))
+  await selected('Dynamic')
+  await apply('Added')
+  await value('live','Added')
+  await field('live').evaluate(e=>e.remove())
+  await restored()
+  const child=page.frames().find(f=>f.url()==='https://sub.example/')
+  await clickMic(child.locator('#child'))
+  const nestedPanel=await opening()
+  await nestedPanel.wait(doc=>doc.querySelector('#field').textContent==='Inside frame')
+  await focused(child.locator('#child'))
+  await nestedPanel.fill('Subframe')
+  await nestedPanel.click('insert')
+  await child.waitForFunction(()=>document.querySelector('#child').value==='Subframe')
+  await nestedPanel.close()
+  await restored()
+  assert.equal(downloads,0)
+  assert.ok(!errors.length,errors.join('; '))
+  console.log('Passed page resizing, inline graphics, field targeting, sensitive controls, undo, validation, dynamic fields and cross-origin frame tests.')
+  if (audio && process.env.TELL_TEST_PACKS) {
+    await field('full').fill('')
+    await field('full').press('Alt+v')
+    const frame=await opening()
+    await focused(field('full'))
+    await frame.click('record')
+    const listening=()=>frame.wait(doc=>doc.querySelector('#record').classList.contains('live'))
+    await listening()
+    await focused(field('full'))
+    await clickMic(field('mail'))
+    await frame.wait(doc=>doc.querySelector('#field').textContent==='Email' && doc.querySelector('#action').textContent==='Start listening')
+    await value('full','')
+    await value('mail','alex@example.org')
+    await clickMic(field('full'))
+    await frame.wait(doc=>doc.querySelector('#field').textContent==='Full name')
+    async function dictate() {
+      await frame.click('record')
+      await listening()
+      await frame.wait(doc=>doc.querySelector('#words').value.includes('Alice'))
+    }
+    const empty=()=>frame.wait(doc=>!doc.querySelector('#words').value && !doc.querySelector('#words').disabled)
+    await dictate()
+    await frame.click('clear')
+    await empty()
+    await value('full','')
+    await dictate()
+    await frame.click('insert')
+    await value('full','Alice Smith')
+    await empty()
+    await frame.click('undo')
+    await value('full','')
+    await frame.wait(doc=>!doc.querySelector('#record').disabled)
+    await dictate()
+    await frame.click('record')
+    await frame.wait(doc=>doc.querySelector('#words').value.includes('Alice') && !doc.querySelector('#words').disabled)
+    await value('full','')
+    await frame.fill('Alice Jones')
+    await frame.click('insert')
+    await value('full','Alice Jones')
+    await empty()
+    assert.equal(downloads,2)
+    console.log('Passed WASM dictation, live Clear and Insert text, review, editing, target switching and model reuse.')
+  }
+  assert.deepEqual(errors,[])
+} finally {
+  await context.close()
+}
