@@ -1,0 +1,178 @@
+// One worker owns one handle. Only the per-utterance decoder and text reset.
+namespace web.recognizer
+
+shareable extern service Host {
+    fn seconds() -> f64 = "now"
+}
+
+layer BrowserClock: std.sys.Clock needs { Host, std.sys.Clock } {
+    fn now() -> u64 { (Host.seconds() * 1000000000.0).to_u64() }
+    ..
+}
+
+struct State {
+    models: ears.session.Models,
+    sessions: Vec<ears.session.Session>,
+    settled: str,
+}
+
+fn load(model: [u8], vad: [u8]) -> State needs { std.tasks.Tasks } fails { ears.tensors.Wrong } {
+    let models = ears.session.Models {
+        asr: ears.model.Model.load(model.to_vec())?,
+        vad: ears.vad.Vad.from_onnx(vad)?,
+    }
+    State { models, sessions: Vec.new(), settled: "" }
+}
+
+fn write(text: str, mut out: [u8]) -> i32 {
+    for i in 0..std.num.min(text.len(), out.len()) { out[i] = text.byte(i) }
+    text.len().to_i32()
+}
+
+@export("tell_load")
+pub fn open(model: [u8], vad: [u8], mut err: [u8]) -> u64 {
+    let state = try {
+        provide { std.tasks.Tasks.Deterministic } { load(model, vad)? }
+    } catch { e => {
+        let _ = write(e.why, mut err)
+        return 0
+    } }
+    std.hot.box_new(move state)
+}
+
+@export("tell_start")
+pub fn start(handle: u64, code: [u8]) -> bool {
+    let state = std.hot.box_take<State>(handle)
+    state.sessions.clear()
+    state.settled = ""
+    let language = ears.voice.language_of(state.models, std.text.from_utf8_lossy(code))
+    if language is .Some(lang) {
+        state.sessions.push(ears.session.Session.new(state.models, [lang]))
+    }
+    std.hot.box_put(handle, move state)
+    language is .Some(_)
+}
+
+@export("tell_cancel")
+pub fn cancel(handle: u64) {
+    let state = std.hot.box_take<State>(handle)
+    state.sessions.clear()
+    state.settled = ""
+    std.hot.box_put(handle, move state)
+}
+
+fn append(mut text: str, words: [ears.session.Said]) {
+    for word in words {
+        if !word.join && text.len() > 0 { text.push(" ") }
+        text.push(word.text)
+    }
+}
+
+// A negative length means no display change. Open words replace the previous
+// preview. Only settled words survive the next update or reach the final edit.
+fn step(mut state: State, sound: [f32], last: bool, mut out: [u8]) -> i32 needs { std.tasks.Tasks, std.sys.Clock } {
+    let events = if last { state.sessions[0].finish(state.models) }
+        else { state.sessions[0].push(state.models, sound) }
+    let changed = false
+    let preview = ""
+    for event in events {
+        match event {
+            .Settled(words) => {
+                append(mut state.settled, words)
+                preview = state.settled.clone()
+                changed = true
+            }
+            .Open(a, b) => {
+                preview = state.settled.clone()
+                append(mut preview, a)
+                append(mut preview, b)
+                changed = true
+            }
+            .Language(_) => continue,
+            .Turn(_) => continue,
+        }
+    }
+    if last {
+        state.sessions.clear()
+        let n = write(state.settled, mut out)
+        state.settled = ""
+        return n
+    }
+    if changed { write(preview, mut out) } else { -1 }
+}
+
+@export("tell_step")
+pub fn advance(handle: u64, sound: [f32], last: bool, mut out: [u8]) -> i32 {
+    let state = std.hot.box_take<State>(handle)
+    let n = provide { std.tasks.Tasks.Deterministic, std.sys.Clock.Fixed, BrowserClock } { step(mut state, sound, last, mut out) }
+    std.hot.box_put(handle, move state)
+    n
+}
+
+// The GGUF engines consume the same audio frames. They decode a complete phrase
+// at a pause, and flush any remaining speech at the end of the recording.
+struct PhraseState {
+    model: ears.large.Large,
+    voices: Vec<ears.large.Voice>,
+}
+
+@export("tell_gguf_load")
+pub fn open_gguf(model: [u8], vad: [u8], mut err: [u8]) -> u64 {
+    let m = try {
+        provide { std.tasks.Tasks.Deterministic, ears.card.Cards.No } {
+            ears.large.from_bytes(model, vad)?
+        }
+    } catch { e => {
+        let _ = write(e.why, mut err)
+        return 0
+    } }
+    std.hot.box_new(PhraseState { model: m, voices: Vec.new() })
+}
+
+@export("tell_gguf_start")
+pub fn start_gguf(handle: u64, code: [u8]) -> bool {
+    let state = std.hot.box_take<PhraseState>(handle)
+    state.voices.clear()
+    state.model.language = std.text.from_utf8_lossy(code)
+    let ok = state.model.language != "" || !state.model.must_be_told()
+    if ok { state.voices.push(ears.large.Voice.new()) }
+    std.hot.box_put(handle, move state)
+    ok
+}
+
+@export("tell_gguf_cancel")
+pub fn cancel_gguf(handle: u64) {
+    let state = std.hot.box_take<PhraseState>(handle)
+    state.voices.clear()
+    std.hot.box_put(handle, move state)
+}
+
+@export("tell_gguf_step")
+pub fn step_gguf(handle: u64, sound: [f32], last: bool, mut out: [u8]) -> i32 {
+    let state = std.hot.box_take<PhraseState>(handle)
+    let changed = provide { std.tasks.Tasks.Deterministic, ears.card.Cards.No } {
+        if last {
+            state.voices[0].end(state.model)
+            true
+        } else {
+            state.voices[0].hear(state.model, sound)
+        }
+    }
+    let n = if changed { write(state.voices[0].words(), mut out) } else { -1 }
+    if last { state.voices.clear() }
+    std.hot.box_put(handle, move state)
+    n
+}
+
+// Negative means there is no active speech to preview. A zero-length draft
+// means the decoder ran but has no useful text yet. Neither replaces the display.
+@export("tell_gguf_preview")
+pub fn preview_gguf(handle: u64, mut out: [u8]) -> i32 {
+    let state = std.hot.box_take<PhraseState>(handle)
+    let draft = provide { std.tasks.Tasks.Deterministic, ears.card.Cards.No } {
+        state.voices[0].preview(state.model)
+    }
+    let n = if draft is .Some(text) { write(text, mut out) } else { -1 }
+    std.hot.box_put(handle, move state)
+    n
+}

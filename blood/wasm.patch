@@ -1,0 +1,166 @@
+--- a/ears/num.blood
++++ b/ears/num.blood
+@@ -26,9 +26,9 @@
+ @inline(always)
+ pub fn all8(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
+ 
+-/// a + x y, rounded once: a single instruction on every processor these programs are built for.
+-@inline(always)
+-pub fn mad8(a: simd<f32, 8>, x: simd<f32, 8>, y: simd<f32, 8>) -> simd<f32, 8> { std.simd.f32x8.fma(x, y, a) }
++/// Tell WASM: use SIMD multiply and add instead of software-emulated fused arithmetic.
++@inline(always)
++pub fn mad8(a: simd<f32, 8>, x: simd<f32, 8>, y: simd<f32, 8>) -> simd<f32, 8> { a + x * y }
+ 
+ /// The polynomial of these coefficients, the constant one first.
+ @inline(always)
+--- a/ears/session.blood
++++ b/ears/session.blood
+@@ -13,8 +13,8 @@
+ /// Quiet frames before asking whether the speaker has finished (0.24 s), and before asking again.
+ const ASK: i64 = 6
+ const ASK_AGAIN: i64 = 12
+-/// The open sentence is heard again after this much new sound (0.32 s), or later on a slow machine.
+-const REFRESH: i64 = 5120
++/// The open sentence is heard again after this much new sound (0.8 s), or later on a slow machine.
++const REFRESH: i64 = 12800
+ /// When nothing is shown before the end: only after four seconds without any pause.
+ const REFRESH_SILENT: i64 = 64000
+ /// Seconds to have heard after the end of a sentence before believing it.
+--- a/ears/linear.blood
++++ b/ears/linear.blood
+@@ -836,6 +836,21 @@
+         return
+     }
+     t.fill(0.0)
++    // Tell WASM: a short final tile repeats its first row to fill four lanes.
++    // When only one row is used, expose the alias and the unused results to LLVM.
++    if !ears.cpu.SDOT && r[0] == r[1] {
++        for c in 0..ng {
++            let w = panel[c * gb..(c + 1) * gb]
++            let pos = r[0] * ng + c
++            let at = pos * (g / 2)
++            let q = act.pairs[at..at + g / 2]
++            for h in 0..2 {
++                let d = if b.small { dots_avx2(w, h, q, q, q, q, true) } else { dots_avx2(w, h, q, q, q, q, false) }
++                step8(mut t, h * 8, d[0], offs * act.sum[pos], act.s[pos], at8(scales, c * NR + h * 8))
++            }
++        }
++        return
++    }
+     // the words of `act.q`, or their two halves
+     let gw = if ears.cpu.SDOT { g / 4 } else { g / 2 }
+     let all = if ears.cpu.SDOT { act.q[0..] } else { act.pairs[0..] }
+--- a/ears/large.blood
++++ b/ears/large.blood
+@@ -36,6 +36,12 @@
+ }
+ 
++/// Tell WASM: read verified bytes from the worker instead of mapping a native file.
++pub fn from_bytes(b: [u8], vad: [u8]) -> Large needs { ears.card.Cards, std.tasks.Tasks } fails { ears.tensors.Wrong } {
++    let kind = load(b, "")?
++    Large { kind, vad: [ears.vad.Vad.from_onnx(vad)?], language: "" }
++}
++
+ /// The model in the file `path` (GGUF, or a `ggml-<model>.bin` of whisper.cpp), whichever it is, and the voice detector. The file is looked at
+ /// where it is rather than copied.
+ pub fn open(path: str, vad: [u8]) -> Large needs { ears.card.Cards, std.sys.Fs, std.tasks.Tasks } fails { ears.tensors.Wrong } {
+     open_on(path, vad, true)?
+@@ -250,6 +256,25 @@
+     changed
+ }
+ 
++/// Tell WASM: speculative text never settles words or clears pending speech.
++/// Leave short gaps to the regular end-of-phrase decoder.
++pub fn Voice.preview(v: Voice, m: Large) -> Option<str> needs { ears.card.Cards, std.tasks.Tasks } {
++    if !v.fresh || v.quiet >= 4 { return .None }
++    // Require about half a second of voice before guessing at an incomplete word.
++    let voiced: u64 = 0
++    for i in 0..v.speech.len() {
++        if v.speech[v.speech.len() - 1 - i] { voiced += 1 }
++        if voiced >= 16 { break }
++    }
++    if voiced < 16 { return .None }
++    // Decode once. Keep Whisper's full retry and Parakeet's gap filling for
++    // the final pass. piece() also handles Canary and Cohere language prompts.
++    let frames = v.sound.len() / FRAME
++    let draft = if m.kind is .Whisper(w) { w.preview(v.sound, m.language) }
++        else { text(m.piece(v.sound, 0, frames, frames)) }
++    .Some(if draft == "" { "" } else { joined(v.done, draft) })
++}
++
+ /// Nothing more will be said.
+ pub fn Voice.end(mut v: Voice, m: Large) needs { ears.card.Cards, std.tasks.Tasks } { if v.fresh { v.listen(m) } }
+ 
+--- a/ears/canary.blood
++++ b/ears/canary.blood
+@@ -7,6 +7,9 @@
+ 
+ pub struct Canary {
+     ear: ears.fast.Ear,
++    // Tell WASM: Flash projects the encoder rows into a wider decoder.
++    projection: Vec<ears.linear.Linear>,
++    width: u64,
+     embed: ears.gguf.Rows,
+     places: Vec<f32>,
+     norm: ears.fast.Norm,
+@@ -17,7 +20,7 @@
+ }
+ 
+ fn Canary.step(m: Canary, id: u64, at: u64, mut desk: ears.writer.Desk) -> Vec<f32> needs { std.tasks.Tasks } {
+-    let d = m.ear.d
++    let d = m.width
+     let x = m.embed.row(id)
+     ears.num.add(mut x, m.places[at * d..(at + 1) * d])
+     m.norm.run(mut x)
+@@ -38,6 +41,7 @@
+ pub fn Canary.hear(m: Canary, x: [f32], language: str) -> str needs { ears.card.Cards, std.tasks.Tasks } {
+     if x.len() < 1280 { return "" }
+     let (rows, t) = m.ear.hear(x)
++    if m.projection.len() > 0 { rows = m.projection[0].apply(rows, t) }
+     let desk = m.writer.sit(rows, t)
+     let l = if m.knows(language) { language.clone() } else { "en" }
+     let y: Vec<f32> = []
+@@ -50,7 +54,7 @@
+         }
+     }
+     let said: Vec<u64> = []
+-    let most = std.num.min(MOST, m.places.len() / m.ear.d - at)
++    let most = std.num.min(MOST, m.places.len() / m.width - at)
+     while said.len() < most && !ears.writer.looping(said) {
+         let id = ears.fast.best_of(m.out.apply_one(y))
+         if id == m.end { break }
+@@ -67,7 +71,9 @@
+ pub fn Canary.load(g: ears.gguf.Gguf, b: [u8]) -> Canary needs { ears.card.Cards, std.tasks.Tasks } fails { ears.tensors.Wrong } {
+     let ear = ears.fast.Ear.load(g, b, "stt.canary.encoder")?
+     let d = g.setting("stt.canary.decoder.d_model", 32, 4096)?
+-    if d != ear.d || g.word("stt.canary.tokenizer.prompt_format", "") != "canary2" || g.word("stt.canary.decoder.activation", "relu") != "relu" {
++    let projection: Vec<ears.linear.Linear> = []
++    if g.has("enc.proj.weight") { projection.push(g.linear(b, "enc.proj", d, ear.d)?) }
++    if (d != ear.d && projection.len() == 0) || g.word("stt.canary.tokenizer.prompt_format", "") != "canary2" || g.word("stt.canary.decoder.activation", "relu") != "relu" {
+         fail ears.tensors.Wrong { why: "model file: not a Canary known here" }
+     }
+     let all = g.setting("stt.canary.decoder.vocab_size", 100, 1 << 20)?
+@@ -75,7 +81,7 @@
+     let places = g.setting("stt.canary.decoder.max_position", 16, 4096)?
+     let names = ears.writer.Names { own_norm: "norm1", own: "self_attn", cross_norm: "norm2", cross: "cross_attn", out: "o", norm: "norm3", up: "ffn.up", down: "ffn.down" }
+     Canary {
+-        ear,
++        ear, projection, width: d,
+         embed: g.rows(b, "dec.embed.token.weight", all, d)?,
+         places: g.vec(b, "dec.embed.pos_enc", places * d)?,
+         norm: ears.fast.Norm.load(g, b, "dec.embed.norm", d)?,
+--- a/ears/whisper.blood
++++ b/ears/whisper.blood
+@@ -125,6 +125,12 @@
+     said
+ }
+ 
++/// Tell WASM: keep the expensive full-context retry for final recognition.
++pub fn Whisper.preview(m: Whisper, x: [f32], language: str) -> str needs { ears.card.Cards, std.tasks.Tasks } {
++    let (said, _) = m.write(x, language, REST)
++    said.text
++}
++
+ /// Does it write several sounds at a time?
+ pub fn Whisper.together(m: Whisper) -> bool { m.card.len() > 0 }
+ 

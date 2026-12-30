@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#5538e6">
+  <title>Tell · Voice playground</title>
+  <link rel="icon" href="./mark.svg">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+  <symbol id="mic" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-4 0h8"/></symbol>
+  <symbol id="book" viewBox="0 0 24 24"><path d="M12 6q-4-3-10-2v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></symbol>
+  <symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3M9 9h6v6H9z"/></symbol>
+  <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="storage" viewBox="0 0 24 24"><path d="M12 3v11m-5-5 5 5 5-5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+</svg>
+<header><div class="wrap bar">
+  <div class="brand"><img src="./mark.svg" width="35" height="35" alt="">Tell</div>
+  <nav><button id="models"><svg><use href="#storage"/></svg>Models</button>
+  <button id="guide"><svg><use href="#book"/></svg>Voice guide</button></nav>
+</div></header>
+<main class="wrap">
+  <h1>Voice playground</h1>
+  <p class="intro">Select a field, then speak to fill it in or move through the form.</p>
+  <div class="workspace">
+    <div class="console">
+      <section class="recorder">
+        <div class="row"><h2>Voice input</h2><span class="badge"><i></i> On device</span></div>
+        <div class="stage">
+          <svg id="wave" viewBox="0 0 500 160" preserveAspectRatio="none" aria-hidden="true">
+            <defs><linearGradient id="ink">
+              <stop stop-color="#4caaff" stop-opacity="0"/><stop offset=".12" stop-color="#518dff"/>
+              <stop offset=".47" stop-color="#5c35fa"/><stop offset=".72" stop-color="#9b43ff"/>
+              <stop offset=".9" stop-color="#cf61ee"/><stop offset="1" stop-color="#ec74ee" stop-opacity="0"/>
+            </linearGradient></defs>
+            <g stroke="url(#ink)" id="lines"></g>
+          </svg>
+          <button id="record" aria-label="Start listening" aria-keyshortcuts="Alt+V">
+            <svg><use href="#mic"/></svg><span></span>
+          </button>
+        </div>
+        <div class="action"><strong id="action">Start listening</strong><kbd>Alt V</kbd></div>
+        <div class="status" id="status" role="status"></div>
+        <progress hidden max="1" id="progress" aria-label="Model download"></progress>
+        <div class="pair config">
+          <label>Engine<span class="with-icon"><svg><use href="#chip"/></svg>
+            <select id="engine">
+              <option value="blood">TinyASR</option>
+            </select>
+          </span></label>
+          <label>Language<span class="with-icon"><svg><use href="#globe"/></svg><select id="language"></select></span></label>
+        </div>
+      </section>
+      <section class="transcript">
+        <div class="row"><h2>Transcript</h2><button id="clear">Clear</button></div>
+        <form id="phrase">
+          <input id="text" autocomplete="off" aria-label="Transcript" placeholder="Speak or type a phrase…" dir="auto">
+          <button id="apply" title="Apply phrase" aria-label="Apply phrase"><svg><use href="#arrow"/></svg></button>
+        </form>
+        <div class="hint">Try saying <button id="example"></button></div>
+      </section>
+    </div>
+    <section class="practice">
+      <div class="row"><h2>Practice form</h2>
+      <button id="resetForm"><svg><use href="#reset"/></svg>Reset</button></div>
+      <form id="practice" autocomplete="off">
+        <label>Full name<input name="full" placeholder="Enter your name" data-example="Alex Morgan"></label>
+        <label>Email address<input name="email" type="email" placeholder="you@example.com" data-example="Alex at example dot com"></label>
+        <div class="pair">
+          <label>Destination<select name="destination" data-example="Paris">
+            <option value="">Select city</option><option>Amsterdam</option><option>Berlin</option><option>Bucharest</option><option>Lisbon</option><option>London</option><option>New York</option><option>Paris</option><option>Rome</option><option>Tokyo</option>
+          </select></label>
+          <label>Departure date<input name="departure" type="date" data-example="Tomorrow"></label>
+        </div>
+        <div class="pair">
+          <label>Travelers<input type="number" name="travelers" min="1" max="12" placeholder="1–12" data-example="Two"></label>
+          <label>Cabin class<select name="cabin" data-example="Business">
+            <option value="">Select class</option><option>Economy</option><option>Premium economy</option><option>Business</option><option>First class</option>
+          </select></label>
+        </div>
+        <label>Special requests<textarea name="notes" rows="3" placeholder="Add a note for your trip…" data-example="I would like a window seat."></textarea></label>
+        <label class="check"><input type="checkbox" name="flexible" data-example="Check">My travel dates are flexible</label>
+      </form>
+    </section>
+  </div>
+  <footer><svg><use href="#lock"/></svg>Audio stays on this device. This form doesn’t send your data.</footer>
+</main>
+<dialog id="help" aria-labelledby="help-title">
+  <div class="row"><h2 id="help-title">Voice guide</h2><button aria-label="Close"><svg><use href="#x"/></svg></button></div>
+  <p>Select the field with the purple outline or choose another. Press the mic or Alt+V, say one phrase, then press again to apply. Escape cancels. Each recording lasts up to one minute.</p>
+  <p>Type a phrase and press Enter to try the same controls without a microphone. Click the suggested phrase to try it instantly.</p>
+  <dl>
+    <dt>Move between fields</dt><dd>“Next field”, “previous field”, “go to email address”</dd>
+    <dt>Edit a value</dt><dd>“Clear field”, “undo”, “check”, “uncheck”</dd>
+    <dt>Choose a date</dt><dd>“Today”, “tomorrow”, “next Friday”, “2030-06-19”</dd>
+    <dt>Enter text literally</dt><dd>Say “type” before a command to insert it as text.</dd>
+  </dl>
+  <p>All engines preview speech as you talk. Larger models may update less often. The preview can change until you stop, when Tell applies the final text to the form.</p>
+  <p>Commands and conversions use English. Parakeet detects the language automatically from 25 languages.</p>
+</dialog>
+<dialog id="manage" aria-labelledby="models-title">
+  <div class="row"><h2 id="models-title">Speech models</h2><button aria-label="Close"><svg><use href="#x"/></svg></button></div>
+  <p>Tell downloads the selected model and shared voice detector from Hugging Face on first use. TinyASR downloads a pack for your selected language. Each other engine uses one multilingual file. Larger models can require over 1 GB of memory.</p>
+  <div id="files"></div>
+  <button id="remove">Remove downloaded models</button>
+</dialog>
+</body>
+</html>
