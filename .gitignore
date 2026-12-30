@@ -1,0 +1,39 @@
+# Local OS and editor files
+.DS_Store
+._*
+Thumbs.db
+*.swp
+*.swo
+
+# Local configuration, dependencies and diagnostics
+.env
+.env.*
+!.env.example
+node_modules/
+*.log
+*.cpuprofile
+coverage/
+.playwright-cli/
+playwright-report/
+test-results/
+
+# Local model downloads and speech recordings
+/models/
+/recordings/
+*.gguf
+*.tzf
+*.tzf.gz
+*.onnx
+*.onnx.gz
+*.raw
+*.pcm
+*.wav
+*.aiff
+
+# Build scratch files. The two WASM modules in docs/vendor ship with the demo.
+/build/
+/tmp/
+*.o
+*.bc
+/stt.wasm
+/stt-dot.wasm

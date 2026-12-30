@@ -13,6 +13,12 @@ Run `npm start` with Python 3 installed and open [the local demo](http://127.0.0
 
 The demo uses English commands and formatting rules. The language selector changes speech recognition. Free text can be dictated in any listed language. Nothing is submitted. The model host receives download requests. Audio, form values and transcripts stay in the browser.
 
+### GitHub Pages
+
+The [Pages workflow](.github/workflows/pages.yml) uses **GitHub Actions** as the [Pages publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) under **Settings → Pages → Build and deployment**. It runs the tests and deploys only `docs/` when the site or workflow changes on `main`. It also supports manual runs. The deployment reports the HTTPS demo URL.
+
+Both WASM binaries ship with the site. The browser downloads models on demand. The page, manifest, worker and offline cache use relative URLs so the demo can run under a repository path such as `/tell/`.
+
 ## Browser runtime comparison
 
 **TinyASR** is the default. It has the smallest download and showed the first words soonest in the English browser test. **Whisper Base** used the least processing time on the travel clip and supports the most languages. **Canary Flash** showed its first words about as quickly as Whisper. Use the language menu to check which languages each model covers. Parakeet chooses its own language automatically.
@@ -120,7 +126,7 @@ The benchmark uses the same feature probe as the browser and prints the selected
 
 ## Architecture
 
-The first delivery target is the [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) demo. The contents of `docs/` work at a project subpath with no backend, API key or build step.
+The web demo runs as a static site with no backend, API key or build step.
 
 - **Web** — The practice form, microphone controls, model management and transcript preview exercise the same field operations. A normal page can control its own form. Support for unrelated websites belongs in the extension.
 - **Speech** — An AudioWorklet supplies 16 kHz mono samples. A dedicated worker runs the selected model through [blood-stt](https://github.com/forktheseguys/blood-stt) compiled to WebAssembly. This keeps the interface responsive without requiring cross-origin isolation. The catalog maps each engine and language to a verified model download.
