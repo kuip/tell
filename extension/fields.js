@@ -159,10 +159,10 @@
     refresh()
     return true
   }
+  const order=f=>f.tabIndex>0 ? f.tabIndex : Number.MAX_SAFE_INTEGER
   function adjacentField(field,step) {
     // Re-read the live form after its change handlers have shown or hidden fields.
     const fields=field.form ? field.form.elements : field.getRootNode().querySelectorAll('input,textarea,select')
-    const order=f=>f.tabIndex>0 ? f.tabIndex : Number.MAX_SAFE_INTEGER
     const list=[...fields].filter(f=>f===field || (f.form===field.form && f.tabIndex>=0 &&
       f.matches('input,textarea,select') && eligible(f) && visible(f)))
     list.sort((a,b)=>order(a)-order(b))
@@ -323,6 +323,21 @@
     buttons.addEventListener(type,e=>e.stopPropagation())
   }
   const controls = new Map()
+  // Reuse the live field scan for forms that render after navigation.
+  let firstTimer
+  function cancelFirst() {
+    clearTimeout(firstTimer)
+    firstTimer=undefined
+  }
+  function focusFirst() {
+    if (document.hidden || !panel) return cancelFirst()
+    const fields=[...controls.keys()].filter(f=>f.tabIndex>=0 && eligible(f) && visible(f))
+    fields.sort((a,b)=>order(a)-order(b) ||
+      (a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1))
+    for (const field of fields) {
+      if (pick(field,{follow:true,navigated:'first'})) return cancelFirst()
+    }
+  }
   function release() {
     if (current) send({kind:'release',owner:current.owner,id:current.id})
     current = null
@@ -333,8 +348,19 @@
   if (window===top) chrome.runtime.onConnect.addListener(port=>{
     if (port.name!=='tell' || port.sender?.url!==panelUrl) return
     panel=port
+    port.onMessage.addListener(message=>{
+      if (panel!==port) return
+      cancelFirst()
+      if (message.kind!=='first' || document.hidden) return
+      firstTimer=setTimeout(()=>{
+        cancelFirst()
+        port.postMessage({kind:'noFields'})
+      },10000)
+      refresh()
+    })
     port.onDisconnect.addListener(()=>{
       if (panel!==port) return
+      cancelFirst()
       panel=null
       release()
     })
@@ -386,6 +412,7 @@
   }
   function place() {
     pending = false
+    if (firstTimer) focusFirst()
     buttons.className='measure'
     const positions=[]
     for (const [field,b] of controls) {
@@ -513,6 +540,7 @@
   let tabbing=false, pressed
   document.addEventListener('pointerdown',e=>{
     if (!e.isTrusted || e.button!==0) return
+    cancelFirst()
     const field=e.composedPath()[0]
     // Opening the native menu can delay click until an option is picked.
     if (field instanceof HTMLSelectElement) {
@@ -537,7 +565,7 @@
     if (e.composedPath()[0]===focused && document.hasFocus()) announce(null)
   },true)
   document.addEventListener('visibilitychange',()=>{
-    if (document.hidden) announce(null)
+    if (document.hidden) {cancelFirst();announce(null)}
   })
   document.addEventListener('selectionchange',()=>{
     const field=active?.field
@@ -547,6 +575,7 @@
   })
   document.addEventListener('keydown',e=>{
     if (!e.isTrusted || e.repeat) return
+    cancelFirst()
     if (e.key==='Tab') {
       tabbing=true
       setTimeout(()=>{tabbing=false},0)
@@ -563,6 +592,7 @@
     }
   },true)
   window.addEventListener('pagehide',()=>{
+    cancelFirst()
     stopAnnouncement()
     if (active) send({kind:'lost',id:active.id})
     panel?.disconnect()

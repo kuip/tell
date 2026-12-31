@@ -37,6 +37,8 @@ The [Chrome extension guide](docs/extension.html) includes installation steps an
 
 Type, paste or dictate an address in **Go to URL** below the transcript controls. Say “example dot com” or “example dot com slash help”. Only a final transcript or a typed edit starts the two-second wait. Each edit restarts it. Press **Escape** to cancel. Tell opens HTTP and HTTPS addresses in the panel’s current tab and defaults to HTTPS. TinyASR uses its local WASM decoder for URL dictation.
 
+After the page loads, Tell focuses the first available field in tab order and reads it aloud. With **Listen automatically** on, the microphone starts when the prompt ends. Tell waits up to ten seconds for a form to appear. Opening a page outside **Go to URL** does not start this sequence.
+
 ### Hear a field description
 
 Open the gear in the Tell panel or choose **Extension options** in Chrome. Turn on **Auto-read fields on focus** to hear field labels and instructions as you click, Tab or Shift+Tab between supported controls. The **Auto-read** shortcut in the panel controls the same setting. Tell saves it locally and leaves it off on new installs.

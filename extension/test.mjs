@@ -598,6 +598,9 @@ try {
     await frame.click('urlMic')
     await frame.wait(doc=>doc.querySelector('#url').value==='Final.example/guide')
     await page.waitForURL('https://final.example/guide')
+    await frame.wait(doc=>doc.querySelector('#field').textContent==='Full name')
+    await focused(field('full'))
+    assert.equal(await frame.evaluate(doc=>doc.querySelector('#record').classList.contains('live')),false)
     console.log('Passed URL dictation with a preview held longer than the navigation delay.')
   }
   const address=async value=>frame.evaluate((doc,value)=>{
@@ -613,12 +616,41 @@ try {
   await address('javascript:alert(1)')
   await frame.wait(doc=>doc.querySelector('#urlStatus').classList.contains('error'))
   assert.equal(page.url(),before)
+  await page.route('https://last.example/**',route=>route.fulfill({contentType:'text/html',body:`
+    <input type="password"><input autocomplete="cc-number"><input hidden><input disabled><input readonly>
+    <input style="display:none"><input tabindex="-1">
+    <script>setTimeout(()=>document.body.insertAdjacentHTML('beforeend',
+      '<label>Destination<input id="destination"></label><input id="second">'),500)</script>`}))
+  await frame.evaluate((doc,enabled)=>{
+    const w=doc.defaultView
+    doc.querySelector('#autoListen').checked=enabled
+    w.readings=[]
+    w.chrome.tts.getVoices=async()=>[{voiceName:'Local',lang:'en-US',remote:false}]
+    w.chrome.tts.speak=async(text,options)=>{
+      w.readings.push(text)
+      w.end=()=>options.onEvent({type:'end'})
+    }
+  },!!playback)
   await address('early.example')
   await page.waitForTimeout(1200)
   await address('last.example/Case?q=X')
   await page.waitForTimeout(1200)
   assert.equal(page.url(),before)
   await page.waitForURL('https://last.example/Case?q=X')
+  await frame.wait(doc=>doc.defaultView.readings.includes('Destination'))
+  await focused(field('destination'))
+  assert.deepEqual(await frame.evaluate(doc=>doc.defaultView.readings),['Destination'])
+  assert.equal(await frame.evaluate(doc=>doc.querySelector('#record').classList.contains('stop')),false)
+  await frame.evaluate(doc=>doc.defaultView.end())
+  if (playback) {
+    await frame.wait(doc=>doc.querySelector('#record').classList.contains('live'))
+    await frame.click('cancel')
+  }
+  await page.goto('https://form.example/')
+  await page.waitForTimeout(300)
+  assert.deepEqual(await frame.evaluate(doc=>doc.defaultView.readings),['Destination'])
+  assert.equal(await field('full').evaluate(f=>f===document.activeElement),false)
+  console.log('Passed automatic focus and prompt for a delayed form, with no restart on unrelated navigation.')
   console.log('Passed address editing, cancellation, invalid schemes and delayed navigation in the same tab.')
   assert.deepEqual(errors,[])
 } finally {

@@ -1,6 +1,6 @@
 import {webAddress} from './runtime/core/address.js'
 
-export function addressBar(input,message,tabId) {
+export function addressBar(input,message,tabId,navigate) {
   let pending
   function show(text,error=false) {
     message.textContent=text
@@ -27,10 +27,11 @@ export function addressBar(input,message,tabId) {
         const tab=await chrome.tabs.get(tabId)
         if (timer!==pending) return
         if (document.hidden || !tab.active || value!==input.value) return cancel()
-        await chrome.tabs.update(tabId,{url})
+        await navigate(url)
         if (timer!==pending) return
         cancel()
         input.value=''
+        input.blur()
       } catch {
         if (timer!==pending) return
         pending=undefined

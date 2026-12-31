@@ -11,7 +11,23 @@ const el = id => document.getElementById(id)
 const engine = el('engine'), language = el('language'), words = el('words'), record = el('record')
 const tabId = Number(new URL(parent.location.href).searchParams.get('tab'))
 const url=el('url'), urlMic=el('urlMic')
-const address=addressBar(url,el('urlStatus'),tabId)
+const address=addressBar(url,el('urlStatus'),tabId,openAddress)
+let landing
+function cancelLanding() {
+  clearTimeout(landing)
+  landing=undefined
+}
+async function openAddress(url) {
+  // Only the next load requested by this panel can begin a form.
+  cancelLanding()
+  landing=setTimeout(cancelLanding,30000)
+  try {
+    await chrome.tabs.update(tabId,{url})
+  } catch (error) {
+    cancelLanding()
+    throw error
+  }
+}
 let urlSession, setupUrl=false
 const read=el('read'), autoRead=el('autoRead'), autoListen=el('autoListen')
 let focusId
@@ -91,7 +107,7 @@ async function prompt(field,navigated=false) {
     promptField={...field,currentValue:answer.currentValue}
   }
   const listen=()=>{
-    if ((autoListen.checked || navigated) && target===field && !words.value && !el('manage').open) start()
+    if ((autoListen.checked || (navigated && navigated!=='first')) && target===field && !words.value && !el('manage').open) start()
   }
   if (navigated || field.advanced || autoRead.checked || field.choices) reader.speak(promptField,listen)
   else listen()
@@ -127,7 +143,7 @@ function clearTarget() {
   writing=undo=insertOnStop=false
   el('hint').textContent='Choose the microphone beside a field or press Alt+V in it.'
   el('permission').hidden=true
-  status('The page changed. Select a field again.')
+  status(landing ? 'Waiting for the first field…' : 'The page changed. Select a field again.')
   update()
 }
 function numberHint() {
@@ -376,6 +392,8 @@ async function init() {
   }
   if (!tabId) return
   function focusAddress() {
+    cancelLanding()
+    page?.postMessage({kind:'cancelFirst'})
     checking=null
     reader.stop()
     if (phase!=='idle' && !urlSession) cancel()
@@ -417,6 +435,7 @@ async function init() {
     else if (!read.disabled) reader.speak(target)
   })
   function receive(message) {
+    if (message.kind==='noFields') status('No available fields found. Select a field to begin.')
     if (message.kind==='target') changeTarget(message.target)
     if (message.kind==='lost' && message.id===target?.id) clearTarget()
     if (message.kind==='suspend' && (reader.active || checking || phase!=='idle')) cancel()
@@ -448,6 +467,13 @@ async function init() {
       if (failed) status('Reload the form and select a field again.')
     })
   }
+  chrome.tabs.onUpdated.addListener((id,change,tab)=>{
+    if (id!==tabId || !landing || change.status!=='complete') return
+    cancelLanding()
+    if (document.hidden || !tab.active || phase!=='idle' || el('manage').open) return
+    connect()
+    page.postMessage({kind:'first'})
+  })
   chrome.runtime.onMessage.addListener((message,sender)=>{
     if (message.kind==='connectPanel' && sender.tab?.id===tabId && sender.frameId===0) connect()
   })
@@ -503,7 +529,7 @@ async function init() {
     }
   })
   document.addEventListener('visibilitychange',async()=>{
-    if (document.hidden) {checking=null;reader.stop();address.cancel()}
+    if (document.hidden) {checking=null;reader.stop();address.cancel();cancelLanding()}
     if (document.hidden && phase!=='idle') cancel()
     if (document.hidden || el('permission').hidden) return
     const permission=await navigator.permissions.query({name:'microphone'}).catch(()=>null)
