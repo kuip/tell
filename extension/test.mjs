@@ -6,6 +6,7 @@ import {dock} from './test-dock.mjs'
 const {chromium}=await import(process.env.TELL_PLAYWRIGHT || 'playwright')
 const dir=process.env.TELL_EXTENSION_DIR || fileURLToPath(new URL('.',import.meta.url))
 const audio=process.env.TELL_MIC_WAV
+const playback=audio && process.env.TELL_TEST_PACKS
 const context=await chromium.launchPersistentContext('',{
   channel:'chromium',headless:true,viewport:null,
   args:['--window-size=1200,940','--blink-settings=imagesEnabled=false','--disable-extensions-except='+dir,'--load-extension='+dir,
@@ -30,7 +31,22 @@ try {
       <label>Notes<textarea id="notes" aria-description="Write a short comment."></textarea></label>
       <input type=password id="password"><input readonly id="locked"><input disabled id="disabled">
       <input autocomplete=one-time-code id="pin"></form>
-      <iframe src="https://sub.example/"></iframe>`}
+      <iframe src="https://sub.example/"></iframe>
+      <label>City<select id="city"><option value="">Choose</option><option value="fr">Paris</option>
+        <option disabled>Rome</option><optgroup disabled><option>London</option></optgroup>
+        <option hidden>Berlin</option><option value="ny">New York</option></select></label>
+      <label>Appointment<input id="appointment" type="datetime-local" min="2030-05-01T13:00" max="2030-05-01T14:00" step="1800"></label>
+      <label>Contact<input id="contact" type="email" placeholder="you@example.com"></label>
+      <label>Person<select id="person"><option value="">Choose</option><option value="1">Alice Smith</option></select></label>
+      <label>Extras<select id="extras" multiple><option selected>Tea</option><option>Milk</option></select></label>
+      <label>Time<input id="time" type="time" min="13:00" max="14:00" step="1800"></label>
+      <label>Day<input id="day" type="date" min="2030-05-01" max="2030-07-01"></label>
+      <form id="preferences">
+        <label>Traveler<input id="traveler"></label>
+        <input hidden><input disabled><input readonly><input type="password"><input autocomplete="cc-number">
+        <label><input id="flexible" type="checkbox" value="travel" checked>Flexible dates</label>
+        <label for="confirm">Confirm selection</label><input id="confirm" type="checkbox" required>
+      </form><input id="unrelated">`}
   `}))
   await page.goto('https://form.example/')
   await worker.evaluate(()=>{
@@ -60,6 +76,7 @@ try {
   const restored=()=>page.waitForFunction(w=>innerWidth===w,width)
 
   const clickMic=async locator=>{
+    await locator.scrollIntoViewIfNeeded()
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
     const box=await locator.boundingBox()
     await page.mouse.click(box.x+box.width+16,box.y+18,{delay:90})
@@ -75,8 +92,39 @@ try {
     window.events=[]
     for (const type of ['input','change','submit']) document.addEventListener(type,event=>{if (!event.isTrusted || event.type==="submit") window.events.push(event.type)})
   })
+  // Use a fresh permission state and a simulated device. Auto-accepting all
+  // media requests would mask Chrome dismissing a side panel's first prompt.
+  const cdp=await context.newCDPSession(page)
+  const permission=setting=>cdp.send('Browser.setPermission',{
+    permission:{name:'microphone'},setting,origin:worker.url()
+  })
+  const setupOpened=context.waitForEvent('page')
   await clickMic(field('full'))
+  const setup=await setupOpened
+  await setup.waitForURL(new URL('permission.html',worker.url()).href)
+  await page.bringToFront()
   const panel=await opening()
+  assert.ok(await panel.evaluate(doc=>doc.querySelector('#autoListen').checked))
+  if (!playback) await panel.evaluate(doc=>doc.querySelector('#autoListen').click())
+  assert.equal(downloads,0)
+  await setup.bringToFront()
+  await permission('denied')
+  await setup.reload()
+  await setup.locator('#settings').waitFor()
+  assert.equal(await setup.locator('#title').textContent(),'Microphone access blocked')
+  await permission('granted')
+  await setup.locator('#grant').click()
+  await setup.getByText('Microphone ready',{exact:true}).waitFor()
+  await Promise.all([setup.waitForEvent('close'),setup.locator('#grant').click()])
+  await page.bringToFront()
+  await panel.wait(doc=>doc.querySelector('#permission').hidden)
+  if (playback) {
+    await panel.wait(doc=>doc.querySelector('#record').classList.contains('live'))
+    await panel.click('autoListen')
+    assert.equal(downloads,2)
+  } else assert.equal(downloads,0)
+  console.log('Passed first-use setup, blocked microphone, retry and return to the selected form.')
+
   await page.waitForFunction(w=>innerWidth<w-200,width)
   const layout=await page.evaluate(()=>[innerWidth,document.querySelector('header').offsetWidth,document.body.offsetWidth])
   assert.equal(layout[0],layout[1])
@@ -143,31 +191,6 @@ try {
   await panel.engine('parakeet')
   assert.ok(await panel.evaluate(doc=>doc.querySelector('#language').disabled))
   await panel.engine('blood')
-  // Use a fresh permission state and a simulated device. Auto-accepting all
-  // media requests would mask Chrome dismissing a side panel's first prompt.
-  const cdp=await context.newCDPSession(page)
-  const permission=setting=>cdp.send('Browser.setPermission',{
-    permission:{name:'microphone'},setting,origin:worker.url()
-  })
-  const setupOpened=context.waitForEvent('page')
-  await panel.click('record')
-  const setup=await setupOpened
-  await setup.waitForURL(new URL('permission.html',worker.url()).href)
-  assert.deepEqual(await readings(),[namePrompt,'stop',namePrompt,'stop'])
-  assert.equal(downloads,0)
-  await permission('denied')
-  await setup.reload()
-  await setup.locator('#settings').waitFor()
-  assert.equal(await setup.locator('#title').textContent(),'Microphone access blocked')
-  await permission('granted')
-  await setup.locator('#grant').click()
-  await setup.getByText('Microphone ready',{exact:true}).waitFor()
-  await Promise.all([setup.waitForEvent('close'),setup.locator('#grant').click()])
-  await page.bringToFront()
-  await panel.wait(doc=>doc.querySelector('#permission').hidden)
-  await selected('Full name')
-  assert.equal(downloads,0)
-  console.log('Passed first-use setup, blocked microphone, retry and return to the selected form.')
   await panel.fill('Discard this')
   await panel.click('clear')
   await panel.wait(doc=>!doc.querySelector('#words').value && doc.querySelector('#insert').disabled)
@@ -224,6 +247,86 @@ try {
   await value('notes','Manual entry.\nSecond line.')
   await panel.click('undo')
   await value('notes','Manual edit')
+  // Simulate natural speech completion, including the pause between
+  // the field label and the example. Don't use the machine's speakers.
+  await panel.evaluate(doc=>{
+    const w=doc.defaultView
+    w.chrome.tts.speak=async(text,options)=>{
+      w.readings.push([text,options.voiceName])
+      setTimeout(()=>options.onEvent({type:'end'}),10)
+    }
+  })
+  await field('contact').press('Alt+v')
+  await selected('Contact')
+  await panel.click('read')
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='you at example dot com')
+  assert.deepEqual((await readings()).slice(-2),[['Contact','Local'],['you at example dot com','Local']])
+  await field('city').press('Alt+v')
+  await selected('City')
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Options: Paris, New York')
+  await apply('Rome')
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='You said: Rome and it is not one of the options: Paris, New York')
+  await selected('City')
+  await value('city','')
+  await apply('New York.')
+  await value('city','ny')
+  await panel.click('undo')
+  await value('city','')
+  await field('city').evaluate(e=>e.options[1].disabled=true)
+  await apply('Paris')
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='You said: Paris and it is not one of the options: New York')
+  await value('city','')
+  await field('appointment').press('Alt+v')
+  await selected('Appointment')
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Options: May 1, 2030 at 13:00, May 1, 2030 at 13:30, May 1, 2030 at 14:00')
+  await apply('May first 2030 at one fifteen PM')
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0].startsWith('You said: May first 2030 at one fifteen PM and it is not one of the options: '))
+  await value('appointment','')
+  await selected('Appointment')
+  await apply('May first 2030 at one thirty PM')
+  await value('appointment','2030-05-01T13:30')
+  await field('extras').press('Alt+v')
+  await selected('Extras')
+  await apply('Milk')
+  await page.waitForFunction(()=>document.querySelector('#extras').selectedOptions.length===2)
+  await panel.click('undo')
+  await page.waitForFunction(()=>document.querySelector('#extras').selectedOptions.length===1)
+  await value('extras','Tea')
+  await field('time').press('Alt+v')
+  await selected('Time')
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Options: 13:00, 13:30, 14:00')
+  await apply('one thirty pm')
+  await value('time','13:30')
+  await field('day').press('Alt+v')
+  await selected('Day')
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Options: any date from May 1, 2030 up to July 1, 2030')
+  await apply('April 30, 2030')
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0].startsWith('You said: April 30, 2030 and it is not one of the options: '))
+  await value('day','')
+  await apply('June fifth, 2030')
+  await value('day','2030-06-05')
+  await field('flexible').press('Alt+v')
+  await selected('Flexible dates')
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Options: yes or no')
+  await apply('Maybe.')
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='You said: Maybe. and it is not one of the options: yes or no')
+  assert.ok(await field('flexible').isChecked())
+  await apply('No.')
+  await page.waitForFunction(()=>!document.querySelector('#flexible').checked)
+  await value('flexible','travel')
+  await panel.click('undo')
+  await page.waitForFunction(()=>document.querySelector('#flexible').checked)
+  await field('confirm').press('Alt+v')
+  await selected('Confirm selection')
+  await apply('No')
+  await panel.wait(doc=>doc.querySelector('#status').classList.contains('error'))
+  await selected('Confirm selection')
+  assert.equal(await field('confirm').isChecked(),false)
+  await apply('Checked')
+  await page.waitForFunction(()=>document.querySelector('#confirm').checked)
+  await panel.click('undo')
+  await page.waitForFunction(()=>!document.querySelector('#confirm').checked)
+  console.log('Passed spoken email example, filtered and changed options, retry, undo and date-time step validation.')
   await page.evaluate(()=>{
     const el=document.createElement('input')
     el.id='live'
@@ -316,21 +419,37 @@ try {
   await page.waitForTimeout(200)
   assert.deepEqual(await spoken(),beforeOff)
   console.log('Passed focus reading with the panel open and closed, Tab, Shift+Tab, clicks, frames and saved settings.')
-  assert.equal(downloads,0)
+  assert.equal(downloads,playback?2:0)
   assert.ok(!errors.length,errors.join('; '))
   console.log('Passed page resizing, inline graphics, field targeting, sensitive controls, undo, validation, dynamic fields and cross-origin frame tests.')
-  if (audio && process.env.TELL_TEST_PACKS) {
+  if (playback) {
     await field('full').fill('')
     await field('full').press('Alt+v')
     const frame=await opening()
     await focused(field('full'))
-    await frame.click('record')
+    // Override only explicitly queued final transcripts. Everything else,
+    // including the microphone, previews and pause detection, stays live.
+    await frame.evaluate(doc=>{
+      const w=doc.defaultView
+      w.commands=[]
+      w.Worker=class extends w.Worker {
+        constructor(...args) {
+          super(...args)
+          this.addEventListener('message',({data})=>{
+            if (data.type==='final' && w.commands.length) data.text=w.commands.shift()
+          })
+        }
+      }
+    })
+    await frame.click('autoListen')
     const listening=()=>frame.wait(doc=>doc.querySelector('#record').classList.contains('live'))
     await listening()
     await focused(field('full'))
     assert.ok(await frame.evaluate(doc=>doc.querySelector('#read').disabled))
     await clickMic(field('mail'))
-    await frame.wait(doc=>doc.querySelector('#field').textContent==='Email' && doc.querySelector('#action').textContent==='Start listening')
+    await frame.wait(doc=>doc.querySelector('#field').textContent==='Email')
+    await listening()
+    await frame.click('autoListen')
     await value('full','')
     await value('mail','alex@example.org')
     await clickMic(field('full'))
@@ -360,7 +479,111 @@ try {
     await frame.click('insert')
     await value('full','Alice Jones')
     await empty()
+    await frame.evaluate(doc=>{
+      const w=doc.defaultView
+      w.readings=[]
+      w.chrome.tts.getVoices=async()=>[{voiceName:'Local',lang:'en-US',remote:false}]
+      w.chrome.tts.speak=async(text,options)=>{
+        w.readings.push(text)
+        w.end=()=>options.onEvent({type:'end'})
+        if (!text.startsWith('You said:') && !text.startsWith('Email.') && !text.startsWith('Say a valid email')) setTimeout(w.end,10)
+      }
+    })
+    await frame.click('autoListen')
+    await listening()
+    await page.waitForFunction(()=>document.querySelector('#full').value==='Alice Jones Alice Smith')
+    await frame.wait(doc=>doc.defaultView.readings.at(-1)==='Email. Use a work address.')
+    await focused(field('mail'))
+    assert.equal(await frame.evaluate(doc=>doc.querySelector('#record').classList.contains('live')),false)
+    await frame.evaluate(doc=>doc.defaultView.end())
+    await listening()
+    await frame.wait(doc=>doc.defaultView.readings.at(-1)?.startsWith('Say a valid email'))
+    await focused(field('mail'))
+    await value('mail','alex@example.org')
+    await frame.evaluate(doc=>doc.defaultView.end())
+    await listening()
+    await frame.click('undo')
+    await value('full','Alice Jones')
+    await frame.wait(doc=>doc.querySelector('#field').textContent==='Full name')
+    await focused(field('full'))
+    await field('traveler').click()
+    await listening()
+    await frame.wait(doc=>doc.defaultView.readings.at(-1)==='Options: yes or no')
+    await listening()
+    await focused(field('flexible'))
+    await frame.click('cancel')
+    await frame.fill('No')
+    await frame.click('insert')
+    await frame.wait(doc=>doc.defaultView.readings.at(-1)==='Options: yes (required)')
+    await listening()
+    assert.equal(await field('flexible').isChecked(),false)
+    await focused(field('confirm'))
+    await frame.click('cancel')
+    await frame.fill('Yes')
+    await frame.click('insert')
+    await frame.wait(doc=>doc.querySelector('#status').textContent==='Inserted into Confirm selection')
+    assert.ok(await field('confirm').isChecked())
+    await focused(field('confirm'))
+    assert.equal(await frame.evaluate(doc=>doc.querySelector('#record').classList.contains('live')),false)
+    const beforeMoves=await page.evaluate(()=>window.events.length)
+    await frame.evaluate(doc=>{
+      doc.defaultView.readings=[]
+      doc.defaultView.commands.push('Skip.', 'Back!', 'Skip.', 'Back.', 'Back.')
+    })
+    await field('traveler').click()
+    await frame.wait(doc=>doc.defaultView.readings.at(-1)==='Options: yes or no')
+    await focused(field('flexible'))
+    await frame.wait(doc=>doc.defaultView.readings.at(-1)==='Current value: Alice Smith')
+    await focused(field('traveler'))
+    await frame.wait(doc=>doc.defaultView.readings.at(-1)==='Options: yes or no')
+    await value('traveler','Alice Smith')
+    await frame.wait(doc=>doc.defaultView.readings.at(-1)==='Current value: Alice Smith')
+    await frame.wait(doc=>doc.defaultView.readings.at(-1)==='Already at the first field. Traveler')
+    await listening()
+    await frame.click('cancel')
+    await value('traveler','Alice Smith')
+    assert.equal(await field('flexible').isChecked(),false)
+    assert.equal(await page.evaluate(()=>window.events.length),beforeMoves)
+    console.log('Passed skip, back, boundary prompts and automatic listening without edits.')
+    await field('traveler').evaluate(input=>{
+      input.addEventListener('change',()=>input.setCustomValidity(input.value==='Rejected'?'Use another name.':''))
+    })
+    await frame.evaluate(doc=>{
+      doc.defaultView.readings=[]
+      doc.defaultView.commands.push('Back.', 'Back.', 'Rejected.', 'Chris.')
+    })
+    await field('confirm').press('Alt+v')
+    await frame.wait(doc=>doc.defaultView.readings.at(-1)==='Current value: unchecked')
+    await frame.wait(doc=>doc.defaultView.readings.at(-1)==='Current value: Alice Smith')
+    await value('traveler','Alice Smith')
+    await frame.wait(doc=>doc.defaultView.readings.at(-1)==='Use another name.')
+    await value('traveler','Alice Smith')
+    await listening()
+    await value('traveler','Chris')
+    await frame.wait(doc=>doc.querySelector('#field').textContent==='Flexible dates')
+    await frame.click('undo')
+    await value('traveler','Alice Smith')
+    await frame.wait(doc=>doc.querySelector('#field').textContent==='Traveler')
+    console.log('Passed spoken checkbox and text values, full replacement after back and undo.')
+    await field('contact').click()
+    await frame.wait(doc=>doc.querySelector('#field').textContent==='Contact')
+    await listening()
+    await page.keyboard.press('Tab')
+    await frame.wait(doc=>doc.querySelector('#field').textContent==='Person')
+    await listening()
+    await page.waitForFunction(()=>document.querySelector('#person').value==='1',null,{timeout:12000})
+    await frame.wait(doc=>doc.querySelector('#field').textContent==='Extras')
+    await field('city').click()
+    await frame.wait(doc=>doc.defaultView.readings.at(-1)?.startsWith('You said: Alice Smith'))
+    await value('city','')
+    await focused(field('city'))
+    assert.equal(await frame.evaluate(doc=>doc.querySelector('#record').classList.contains('live')),false)
+    await frame.evaluate(doc=>doc.defaultView.end())
+    await listening()
+    await frame.click('cancel')
+    await value('city','')
     assert.equal(downloads,2)
+    console.log('Passed automatic listening on click and Tab, spoken selection, rejection and hands-free retry.')
     console.log('Passed local dictation, live Clear and Insert text, review, editing, target switching and model reuse.')
   }
   assert.deepEqual(errors,[])

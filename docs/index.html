@@ -26,7 +26,8 @@
 </svg>
 <header><div class="wrap bar">
   <div class="brand"><img src="./mark.svg" width="35" height="35" alt="">Tell</div>
-  <nav><button id="models"><svg><use href="#storage"/></svg>Models</button>
+  <nav><a href="./extension.html">Chrome extension</a>
+  <button id="models"><svg><use href="#storage"/></svg>Models</button>
   <button id="guide"><svg><use href="#book"/></svg>Voice guide</button></nav>
 </div></header>
 <main class="wrap">
@@ -97,12 +98,13 @@
 </main>
 <dialog id="help" aria-labelledby="help-title">
   <div class="row"><h2 id="help-title">Voice guide</h2><button aria-label="Close"><svg><use href="#x"/></svg></button></div>
-  <p>Select the field with the purple outline or choose another. Press the mic or Alt+V, say one phrase, then press again to apply. Escape cancels. Each recording lasts up to one minute.</p>
+  <p>Choose a field and press the mic or Alt+V. Say your answer once and pause for about a second to apply it. One word is enough. For Travelers, say “two” to enter 2. Escape cancels. Each recording lasts up to one minute.</p>
+  <p>After each valid answer, Tell reads the next field using a local English voice if available, then listens again. An invalid answer keeps you on the same field. For a checkbox, say “yes” or “checked” to select it, or “no” or “unchecked” to clear it.</p>
   <p>Type a phrase and press Enter to try the same controls without a microphone. Click the suggested phrase to try it instantly.</p>
   <dl>
-    <dt>Move between fields</dt><dd>“Next field”, “previous field”, “go to email address”</dd>
+    <dt>Review an answer</dt><dd>Say “back” to hear the previous field and its value. Give a replacement or say “skip” to keep the answer and move forward.</dd>
     <dt>Edit a value</dt><dd>“Clear field”, “undo”, “check”, “uncheck”</dd>
-    <dt>Choose a date</dt><dd>“Today”, “tomorrow”, “next Friday”, “2030-06-19”</dd>
+    <dt>Choose a date</dt><dd>“Today”, “now”, “tomorrow”, “next Friday”, “2030-06-19”</dd>
     <dt>Enter text literally</dt><dd>Say “type” before a command to insert it as text.</dd>
   </dl>
   <p>All engines preview speech as you talk. Larger models may update less often. The preview can change until you stop, when Tell applies the final text to the form.</p>

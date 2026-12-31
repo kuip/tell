@@ -26,6 +26,7 @@
       </button>
     </div>
     <p id="readError" role="status" hidden></p>
+    <label class="auto listen"><input type="checkbox" role="switch" id="autoListen" checked>Listen automatically</label>
     <div class="stage">
       <svg id="wave" viewBox="0 0 500 160" preserveAspectRatio="none" aria-hidden="true"><defs>
         <linearGradient id="ink"><stop stop-color="#408cff" stop-opacity="0"/><stop offset=".15" stop-color="#5372ff"/><stop offset=".5" stop-color="#5c35fa"/><stop offset=".83" stop-color="#a458f9"/><stop offset="1" stop-color="#ce56ee" stop-opacity="0"/></linearGradient>
@@ -33,7 +34,7 @@
       <button id="record" aria-label="Start listening" disabled><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"/></svg><span></span></button>
     </div>
     <div class="action"><strong id="action">Start listening</strong><button id="cancel" hidden>Cancel</button></div>
-    <p id="status" class="status" role="status">Choose the microphone beside a field.</p>
+    <p id="status" class="status" role="status">Click a field or press Tab to start.</p>
     <progress id="progress" hidden max="1" aria-label="Downloading model"></progress>
     <button id="permission" hidden>Open microphone setup</button>
     <div class="pair config">

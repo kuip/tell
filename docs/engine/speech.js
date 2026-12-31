@@ -1,14 +1,16 @@
 import { loadPack } from './models.js'
+import { answerCapture } from './answers.js'
 import { packFor } from './catalog.js'
 
 export function speech({state, progress, partial, result, level, fail}) {
-  let recording = 0
+  let recording = 0, answer
   let worker, loaded, abort, context, stream, timer, phase = 'idle'
   function set(next) {
     phase = next
     state(next)
   }
   function release() {
+    answer = null
     clearTimeout(timer)
     stream?.getTracks().forEach(track => track.stop())
     context?.close()
@@ -33,10 +35,11 @@ export function speech({state, progress, partial, result, level, fail}) {
   function stop() {
     if (phase !== 'live') return
     set('finishing')
+    const retry = answer?.retry()
     release()
-    worker.postMessage({type:'stop'})
+    worker.postMessage({type:'stop', retry}, retry ? [retry.samples.buffer] : [])
   }
-  async function start(engine, language) {
+  async function start(engine, language, answerType, autoStop=false) {
     if (phase !== 'idle') return
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
       return fail('Microphone unavailable. Use HTTPS or localhost, or type a phrase.')
@@ -70,14 +73,19 @@ export function speech({state, progress, partial, result, level, fail}) {
         loaded = key
       }
       if (signal.aborted) return
+      let draft = false, pausedAfterSpeech = false
+      if (answerType) answer = answerCapture(answerType,language)
       worker.onerror = () => error('Speech worker stopped. Try again.')
       worker.onmessage = ({data}) => {
         if (signal.aborted || data.recording !== recording) return
         if (data.type === 'error') error(data.message)
-        if (data.type === 'partial') partial(data.text)
+        if (data.type === 'partial') {
+          draft = !!data.text.trim()
+          partial(data.text)
+        }
         if (data.type === 'final') {
           set('idle')
-          result(data.text)
+          result(data.text,pausedAfterSpeech)
         }
       }
       set('permission')
@@ -92,9 +100,15 @@ export function speech({state, progress, partial, result, level, fail}) {
       worker.postMessage({type:'start', language, recording})
       node.port.onmessage = ({data:chunk}) => {
         if (phase !== 'live' || signal.aborted) return
-        level(Math.sqrt(chunk.reduce((sum,v) => sum + v*v, 0) / chunk.length))
+        const rms = Math.sqrt(chunk.reduce((sum,v) => sum + v*v, 0) / chunk.length)
+        level(rms)
+        const paused = answer?.push(chunk,rms,draft)
         const captured = performance.timeOrigin + performance.now()
         worker.postMessage({type:'audio', chunk, captured}, [chunk.buffer])
+        if (paused && autoStop) {
+          pausedAfterSpeech = true
+          stop()
+        }
       }
       context.createMediaStreamSource(stream).connect(node)
       node.connect(context.destination) // The processor emits silence.

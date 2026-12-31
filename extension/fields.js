@@ -1,5 +1,5 @@
 (() => {
-  const types = new Set(['text','search','email','url','tel','number','date','time','month','week','datetime-local','textarea'])
+  const types = new Set(['text','search','email','url','tel','number','date','time','month','week','datetime-local','textarea','select-one','select-multiple','checkbox'])
   const hasSelection = new Set(['text','search','tel','url','textarea'])
   const token = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), n=>n.toString(16).padStart(8,'0')).join('')
   const send = data => chrome.runtime.sendMessage(data).catch(()=>({error:'Reload this page to reconnect Tell.'}))
@@ -27,7 +27,7 @@
   function label(field) {
     return (referenced(field,'aria-labelledby') || clean(field.getAttribute('aria-label')) ||
       clean(Array.from(field.labels||[],instruction).join(' ')) || clean(field.placeholder) ||
-      clean(field.title) || clean(field.name) || (field.type==='textarea'?'Text area':'Text field')).slice(0,90)
+      clean(field.title) || clean(field.name) || (field.type==='checkbox'?'Checkbox':field.type==='textarea'?'Text area':'Text field')).slice(0,90)
   }
   function description(field,name) {
     const text=referenced(field,'aria-describedby') || clean(field.getAttribute('aria-description')) ||
@@ -35,10 +35,78 @@
     return text.toLowerCase()===name.toLowerCase()?'':text.slice(0,500)
   }
 
+  // Keep option values and existing selections in the form document. The
+  // panel only needs the spoken labels and their positions.
+  function selectable(field) {
+    return [...field.options].filter(o=>o.value && clean(o.label) &&
+      !o.closest(':disabled,[hidden],[aria-hidden="true"],[aria-disabled="true"]'))
+      .map(o=>({value:String(o.index),text:clean(o.label)}))
+  }
+  const calendars = {
+    date:['date','today, now or tomorrow','day'], time:['time','now or two thirty PM','second'],
+    'datetime-local':['date and time','today, now or tomorrow at two thirty PM','second'],
+    month:['month','May 2030','month'], week:['week','week five of 2030','week']
+  }
+  function spokenValue(value) {
+    const [date,time]=value.split('T')
+    if (/^\d{4}-W/.test(date)) return date.replace(/^(\d{4})-W(\d+)$/, 'week $2 of $1')
+    if (!/^\d{4}-\d{2}(-\d{2})?$/.test(date)) return value
+    const day=date.length===10
+    const local=new Date((day?date:date+'-01')+'T00:00:00Z')
+    if (isNaN(local)) return value
+    const name=local.toLocaleDateString('en-US',{month:'long',day:day?'numeric':undefined,year:'numeric',timeZone:'UTC'})
+    return time?name+' at '+time:name
+  }
+  function calendarChoices(field) {
+    const [name,example,unit]=calendars[field.type]
+    const probe=field.cloneNode(false)
+    const step=Number(field.step)
+    const values=[]
+    // Let the browser handle month lengths, week boundaries and step bases.
+    if (field.min && field.max && field.step!=='any') {
+      probe.value=field.min
+      while (probe.value && probe.validity.valid && values.length<=12) {
+        values.push(spokenValue(probe.value))
+        const before=probe.value
+        probe.stepUp()
+        if (probe.value===before) break
+      }
+      if (values.length && values.length<=12 && !(field.type==='time' && field.max<field.min)) return values.join(', ')
+    }
+    let range=(field.min?' from '+spokenValue(field.min):'')+(field.max?' up to '+spokenValue(field.max):'')
+    if (step>0 && step!== (unit==='second'?60:1)) {
+      const minutes=unit==='second' && step%60===0
+      const count=minutes?step/60:step
+      range+=' in steps of '+count+' '+(minutes?'minute':unit)+(count===1?'':'s')
+    }
+    const suggestions=[]
+    for (const option of field.list?.options || []) {
+      probe.value=option.value
+      if (probe.value && probe.validity.valid && !option.disabled && !option.hidden) suggestions.push(spokenValue(probe.value))
+    }
+    return 'any '+name+range+(suggestions.length?'. Suggestions include '+suggestions.join(', '):range?'':', for example '+example)
+  }
+  function choices(field) {
+    if (field.type==='checkbox') return {choices:field.required?'yes (required)':'yes or no'}
+    if (field instanceof HTMLSelectElement) {
+      const options=selectable(field)
+      return {options,choices:options.map(o=>o.text).join(', ') || 'no available options'}
+    }
+    if (calendars[field.type]) return {choices:calendarChoices(field)}
+    return {}
+  }
+
   function promptFor(field) {
     const name=label(field)
     const lang=field.closest('[lang]')?.lang || document.documentElement.lang
-    return {label:name,description:description(field,name),lang}
+    return {label:name,description:description(field,name),lang,...choices(field)}
+  }
+  function spokenAnswer(field) {
+    if (field.type==='checkbox') return field.indeterminate?'mixed':field.checked?'checked':'unchecked'
+    if (field instanceof HTMLSelectElement) {
+      return [...field.selectedOptions].filter(o=>o.value).map(o=>clean(o.label)).join(', ')
+    }
+    return calendars[field.type] ? spokenValue(field.value) : clean(field.value)
   }
 
   let active, panel, current
@@ -48,16 +116,16 @@
     if (announced) send({kind:'stopFocus',id:announced})
     announced=null
   }
-  function announce(field) {
+  function announce(field,follow=false) {
     stopAnnouncement()
     focused=field
-    if (!autoRead || !field) return
+    if (!field || (!autoRead && (!follow || (window===top && !panel)))) return
     // Skip fields passed over quickly while tabbing through a form.
     focusTimer=setTimeout(()=>{
-      if (!autoRead || document.hidden || !field.matches(':focus') ||
+      if ((!autoRead && !follow) || document.hidden || !field.matches(':focus') ||
           !eligible(field) || !visible(field)) return
       announced=token()
-      send({kind:'focus',id:announced,field:promptFor(field)})
+      send({kind:'focus',id:announced,field:promptFor(field),follow,autoRead})
     },75)
   }
   chrome.storage.local.onChanged.addListener(changes=>{
@@ -70,55 +138,163 @@
     if (autoRead && document.hasFocus()) {
       let field=document.activeElement
       while (field?.shadowRoot?.activeElement) field=field.shadowRoot.activeElement
-      if (field?.matches('input,textarea')) announce(field)
+      if (field?.matches('input,textarea,select')) announce(field)
     }
   })
-  function pick(field) {
+  function pick(field,{follow=false,previous=null,undone=false,navigated=false}={}) {
     if (!eligible(field)) return
-    field.focus({preventScroll:true})
-    if (!eligible(field)) return
+    const move=previous || undone || navigated
+    field.focus({preventScroll:!move})
+    if (!eligible(field) || (move && field.getRootNode().activeElement!==field)) return
     // The panel announces explicit picks. Suppress the matching focus event.
     stopAnnouncement()
     focused=field
     const id = token()
     const type = field.type
     const range = hasSelection.has(type) ? [field.selectionStart,field.selectionEnd] : null
-    active = {id,field,type,range,expected:field.value,openingUntil:performance.now()+500}
-    send({kind:'pick',target:{id,type,...promptFor(field),min:field.min,max:field.max}})
+    const prompt=promptFor(field)
+    active = {id,field,type,range,expected:stateOf(field),options:prompt.options,previous,
+      replace:navigated==='back',openingUntil:performance.now()+500}
+    send({kind:follow?'follow':'pick',target:{id,type,...prompt,min:field.min,max:field.max,advanced:!!previous,undone,navigated}})
+    refresh()
+    return true
+  }
+  function adjacentField(field,step) {
+    // Re-read the live form after its change handlers have shown or hidden fields.
+    const fields=field.form ? field.form.elements : field.getRootNode().querySelectorAll('input,textarea,select')
+    const order=f=>f.tabIndex>0 ? f.tabIndex : Number.MAX_SAFE_INTEGER
+    const list=[...fields].filter(f=>f===field || (f.form===field.form && f.tabIndex>=0 &&
+      f.matches('input,textarea,select') && eligible(f) && visible(f)))
+    list.sort((a,b)=>order(a)-order(b))
+    const index=list.indexOf(field)
+    return index<0 ? null : list[index+step]
+  }
+  function stateOf(field) {
+    if (field.type==='checkbox') return {checked:field.checked,indeterminate:field.indeterminate}
+    return field instanceof HTMLSelectElement ? [...field.selectedOptions] : field.value
+  }
+  function unchanged(field,expected) {
+    const state=stateOf(field)
+    if (field.type==='checkbox') return state.checked===expected.checked && state.indeterminate===expected.indeterminate
+    return Array.isArray(state) ? state.length===expected.length && state.every((o,i)=>o===expected[i]) : state===expected
+  }
+  function setState(field,state) {
+    if (field.type==='checkbox') {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'checked').set.call(field,state.checked)
+      field.indeterminate=state.indeterminate
+    } else if (field instanceof HTMLSelectElement) {
+      field.selectedIndex=-1
+      for (const option of state) option.selected=true
+    } else {
+      const proto=field.type==='textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+      Object.getOwnPropertyDescriptor(proto,'value').set.call(field,state)
+    }
+  }
+  function notifyEdit(field) {
+    for (const event of ['input','change']) field.dispatchEvent(new Event(event,{bubbles:true,composed:true}))
   }
 
   // Preserve the user's selection even after focus moves into the iframe.
   // Only the local isolated script keeps a copy of the original value.
-  function edit({id,action,value}) {
+  function edit({id,action,value,advance}) {
     if (!active || active.id!==id) return {error:'Select the field again.'}
-    const {field,type,expected,range,undo} = active
-    if (!eligible(field) || field.type!==type || !visible(field) || field.value!==expected) {
-      return {error:'The field changed. Select it again before inserting.'}
+    if (action==='skip' || action==='back') {
+      const {field,type}=active
+      if (document.hidden || !eligible(field) || field.type!==type || !visible(field)) return {error:'Select the field again.'}
+      const next=adjacentField(field,action==='skip'?1:-1)
+      if (!next) {
+        if (action==='skip') return {boundary:'Already at the last field.'}
+        active.replace=true
+        return {boundary:'Already at the first field.',currentValue:spokenAnswer(field)}
+      }
+      // Carry only the last real edit across navigation. Moving creates no undo entry.
+      const previous=active.previous || (active.undo ? active : null)
+      return pick(next,{follow:true,navigated:action,previous}) ? {moved:true} : {error:'Could not focus that field.'}
     }
     const restore = action==='undo'
+    const entry=restore && active.previous ? active.previous : active
+    const {field,type,expected,range,undo} = entry
+    if (!eligible(field) || field.type!==type || !visible(field) || !unchanged(field,expected)) {
+      return {error:'The field changed. Select it again before inserting.'}
+    }
+    // Return a spoken value only to the panel that requested Back. Ordinary
+    // focus messages and the cross-frame relay never carry field contents.
+    if (action==='readValue') {
+      if (!entry.replace || document.hidden) return {error:'Select the field again.'}
+      return {currentValue:spokenAnswer(field)}
+    }
     if (restore && !undo) return {error:'No edit to undo.'}
     let next = restore ? undo.value : value
     let caret
     if (!restore && range) {
-      const [start,end] = range
+      const [start,end] = entry.replace ? [0,expected.length] : range
       const gap = start===expected.length && /\S$/.test(expected) && !['url','tel'].includes(type) ? ' ' : ''
       caret = start + gap.length + value.length
       next = expected.slice(0,start) + gap + value + expected.slice(end)
     }
-    if (!restore) {
-      if (field.maxLength>=0 && next.length>field.maxLength) return {error:'That text is too long for this field.'}
-      const probe = field.cloneNode(false)
-      probe.value = next
-      if (!probe.value || !probe.validity.valid) return {error:'Check the format or allowed range for this field.'}
+    if (type==='checkbox') {
+      if (!restore && (typeof value!=='boolean' || (field.required && !value))) return {retry:choices(field)}
+      setState(field,restore ? next : {checked:next,indeterminate:false})
+    } else if (field instanceof HTMLSelectElement) {
+      if (restore) {
+        if (next.some(o=>!field.contains(o))) return {error:'The options changed. Select the field again.'}
+        setState(field,next)
+      } else {
+        const fresh=choices(field)
+        const pick=fresh.options.find(o=>o.value===value)
+        const original=entry.options.find(o=>o.value===value)
+        entry.options=fresh.options
+        if (!pick || pick.text!==original?.text) return {retry:fresh}
+        const option=field.options[value]
+        if (field.multiple && !entry.replace) option.selected=true
+        else Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'selectedIndex').set.call(field,option.index)
+      }
+    } else {
+      if (!restore) {
+        if (field.maxLength>=0 && next.length>field.maxLength) return {invalid:true,error:'That text is too long for this field.'}
+        if (field.minLength>0 && next.length<field.minLength) return {invalid:true,error:'Use at least '+field.minLength+' characters.'}
+        const probe = field.cloneNode(false)
+        probe.value = next ?? ''
+        if (!probe.value || !probe.validity.valid) {
+          if (calendars[type]) return {retry:choices(field)}
+          return {invalid:true,error:probe.validationMessage || 'Check the format or allowed range for this field.'}
+        }
+      }
+      setState(field,next)
     }
-    const proto = type==='textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
-    Object.getOwnPropertyDescriptor(proto,'value').set.call(field,next)
     const selection = restore ? undo.range : range ? [caret,caret] : null
     if (selection) field.setSelectionRange(...selection)
-    active.undo = restore ? null : {value:expected,range}
-    active.expected = field.value
-    active.range = selection
-    for (const event of ['input','change']) field.dispatchEvent(new Event(event,{bubbles:true,composed:true}))
+    const applied=stateOf(field)
+    notifyEdit(field)
+    // A site can reject a replacement in its own change handler. Keep
+    // the original available for Skip without overwriting intervening edits.
+    if (!restore && entry.replace && !field.validity.valid && eligible(field) &&
+        field.type===type && unchanged(field,applied) &&
+        (!Array.isArray(expected) || expected.every(o=>field.contains(o)))) {
+      const error=field.validationMessage || 'Try another answer.'
+      setState(field,expected)
+      if (range) field.setSelectionRange(...range)
+      notifyEdit(field)
+      return {invalid:true,error}
+    }
+    entry.undo = restore ? null : {value:expected,range}
+    entry.expected = applied
+    entry.range = selection
+    entry.previous = null
+    if (restore && entry!==active) pick(field,{follow:true,undone:true})
+    if (advance && !restore && active===entry && !document.hidden && eligible(field)) {
+      if (field.type!==type || !unchanged(field,entry.expected)) return {error:'The field changed. Select it again.'}
+      if (!field.validity.valid) {
+        if (range) {
+          entry.range=[range[0],caret]
+          field.setSelectionRange(...entry.range)
+        }
+        return {invalid:true,error:field.validationMessage || 'Try another answer.'}
+      }
+      const following=adjacentField(field,1)
+      if (following) pick(following,{follow:true,previous:entry})
+    }
+    entry.replace=false
     return {ok:true,undo:!restore}
   }
 
@@ -163,9 +339,17 @@
       release()
     })
     if (current) port.postMessage({kind:'target',target:current})
+    else if (focused && focused.matches(':focus') && eligible(focused)) announce(focused,true)
   })
   chrome.runtime.onMessage.addListener((m,sender,reply)=>{
     if (sender.id!==chrome.runtime.id) return
+    if (m.kind==='adopt' && sender.url===panelUrl) {
+      if (m.id===announced && focused?.matches(':focus') && !document.hidden && visible(focused)) {
+        pick(focused,{follow:true})
+        refresh()
+      }
+      return reply(true)
+    }
     if (m.kind==='edit' && sender.url===panelUrl) return reply(edit(m))
     if (m.kind==='release') {
       if (active?.id===m.id) active=null
@@ -177,7 +361,11 @@
       panel?.postMessage(m)
       return reply(!!panel)
     }
-    if (m.kind==='pick') {
+    if (m.kind==='follow' && !panel) {
+      send({kind:'release',owner:m.owner,id:m.target.id})
+      return reply(false)
+    }
+    if (m.kind==='pick' || m.kind==='follow') {
       release()
       current = {...m.target,owner:m.owner}
       if (panel) panel.postMessage({kind:'target',target:current})
@@ -187,7 +375,7 @@
       release()
       panel?.postMessage({kind:'lost',id:m.id})
     }
-    if (m.kind==='escape') panel?.postMessage({kind:'escape'})
+    if (m.kind==='escape' || m.kind==='suspend') panel?.postMessage(m)
     reply(true)
   })
 
@@ -209,20 +397,23 @@
       }
       const box = field.getBoundingClientRect()
       let pos
-      if (box.width>=24 && box.height>=14 && box.bottom>0 && box.top<innerHeight && box.right>0 &&
+      const checkbox=field.type==='checkbox'
+      if ((checkbox ? box.width>=8 && box.height>=8 : box.width>=24 && box.height>=14) && box.bottom>0 && box.top<innerHeight && box.right>0 &&
           box.left<innerWidth && eligible(field) && visible(field)) {
         const size = Math.min(24,Math.max(16,box.height-4))
         const rtl = getComputedStyle(field).direction==='rtl'
         const y = box.top + Math.min(18,box.height/2)
         const tree = field.getRootNode()
-        const edge = rtl ? box.left : box.right
-        const d = rtl ? -1 : 1
+        // Keep the small checkbox and its following label clickable.
+        const left = checkbox ? !rtl : rtl
+        const edge = left ? box.left : box.right
+        const d = left ? -1 : 1
         const outside = edge+d*(size/2+4)
         const neighbor = tree.elementFromPoint(outside,y)
-        const room = outside>size/2 && outside+size/2<innerWidth && neighbor && neighbor.contains(field)
+        const room = outside>=size/2 && outside+size/2<=innerWidth && neighbor && neighbor.contains(field)
         const inset = hasSelection.has(field.type) || field.type==='email' ? 0 : 21
         const x = room ? outside : edge-d*(size/2+3+inset)
-        if (tree.elementFromPoint(edge-d*5,y)===field && (room || tree.elementFromPoint(x,y)===field)) {
+        if (tree.elementFromPoint(edge-d*5,y)===field && (room || (!checkbox && tree.elementFromPoint(x,y)===field))) {
           pos = 'width:'+size+'px;height:'+size+'px;left:'+(x-size/2)+'px;top:'+(y-size/2)+'px'
         }
       }
@@ -295,8 +486,8 @@
   }
   function scan(node) {
     if (node===host || !node.querySelectorAll) return
-    if (node.matches?.('input,textarea')) add(node)
-    for (const field of node.querySelectorAll('input,textarea')) add(field)
+    if (node.matches?.('input,textarea,select')) add(node)
+    for (const field of node.querySelectorAll('input,textarea,select')) add(field)
     if (node.shadowRoot) watch(node.shadowRoot)
     for (const el of node.querySelectorAll('*')) if (el.shadowRoot) watch(el.shadowRoot)
   }
@@ -318,12 +509,29 @@
   watch(document)
   resize.observe(document.documentElement)
   window.addEventListener('resize',refresh)
+  // A script calling focus() must never be enough to start recording.
+  let tabbing=false, pressed
+  document.addEventListener('pointerdown',e=>{
+    if (!e.isTrusted || e.button!==0) return
+    const field=e.composedPath()[0]
+    // Opening the native menu can delay click until an option is picked.
+    if (field instanceof HTMLSelectElement) {
+      pressed=field
+      if (field.matches(':focus')) announce(field,true)
+      setTimeout(()=>{pressed=null},0)
+    }
+  },true)
+  document.addEventListener('click',e=>{
+    const field=e.composedPath()[0]
+    if (e.isTrusted && field.matches?.('input:focus,textarea:focus') && eligible(field)) announce(field,true)
+  },true)
   document.addEventListener('focusin',e=>{
     const field=e.composedPath()[0]
-    if (!e.isTrusted || !field.matches?.('input,textarea')) return
+    if (!e.isTrusted || !field.matches?.('input,textarea,select')) return
     add(field)
     refresh()
-    if (field!==focused) announce(field)
+    if (field!==focused) announce(field,tabbing || pressed===field)
+    if (!eligible(field)) send({kind:'suspend'})
   },true)
   document.addEventListener('focusout',e=>{
     if (e.composedPath()[0]===focused && document.hasFocus()) announce(null)
@@ -339,12 +547,16 @@
   })
   document.addEventListener('keydown',e=>{
     if (!e.isTrusted || e.repeat) return
+    if (e.key==='Tab') {
+      tabbing=true
+      setTimeout(()=>{tabbing=false},0)
+    }
     if (e.key==='Escape') {
       if (panel || active) send({kind:'escape'})
       else stopAnnouncement()
     }
     const field=e.composedPath()[0]
-    if (e.altKey && e.code==='KeyV' && field.matches?.('input,textarea') && eligible(field)) {
+    if (e.altKey && e.code==='KeyV' && field.matches?.('input,textarea,select') && eligible(field)) {
       e.preventDefault()
       pick(field)
       refresh()

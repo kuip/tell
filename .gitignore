@@ -32,6 +32,7 @@ test-results/
 
 # Build scratch files. The WASM modules in docs/vendor ship with the demo.
 /build/
+/docs/tell-chrome.zip
 /tmp/
 *.o
 *.bc

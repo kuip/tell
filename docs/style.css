@@ -138,3 +138,13 @@ dialog .row button {padding:8px}
 @media(prefers-reduced-motion:reduce) {#record {transition:none}}
 
 @media(max-width:480px) { .config {grid-template-columns:1fr} }
+
+a:focus-visible,summary:focus-visible {outline:3px solid var(--focus);outline-offset:4px}
+nav a {color:var(--purple);font-weight:600;font-size:14px;text-decoration:none}
+nav a:hover {text-decoration:underline;text-underline-offset:4px}
+@media(max-width:740px) {nav a {font-size:13px}}
+@media(max-width:510px) {
+  .bar:has(#guide) {height:auto;flex-wrap:wrap;padding:10px 0 7px;gap:4px}
+  nav:has(#guide) {width:100%;justify-content:space-between;gap:5px}
+}
+@media(max-width:360px) {nav button svg {display:none}}

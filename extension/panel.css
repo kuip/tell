@@ -50,3 +50,6 @@ dialog {padding:18px;max-height:90vh}
   select {font-size:15px}
   textarea {min-height:124px}
 }
+
+.auto.listen {margin:10px 0 0;color:var(--label)}
+.hint {overflow-wrap:anywhere}

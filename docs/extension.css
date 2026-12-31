@@ -1,0 +1,24 @@
+.brand {text-decoration:none;color:inherit}
+.guide {display:grid;grid-template-columns:minmax(0,1.35fr) minmax(310px,1fr);gap:clamp(34px,7vw,90px);align-items:start;margin:36px 0 72px}
+article {line-height:1.6;color:var(--secondary)}
+article h2 {font-size:24px;color:var(--ink)}
+article h2:not(:first-child) {margin-top:30px}
+article p {margin-top:12px}
+.download {display:inline-flex;align-items:center;gap:9px;background:var(--primary);color:white;font-weight:600;border-radius:10px;padding:12px 19px;margin-top:13px;text-decoration:none}
+.download:hover {background:var(--primary-hover)}
+.download + p {margin-top:6px}
+ol {padding-left:1.5em;margin-top:23px}
+li {margin-top:11px;padding-left:5px}
+li::marker {color:var(--purple);font-weight:650}
+strong {color:var(--ink);font-weight:600}
+code {font-size:.93em;overflow-wrap:anywhere;color:var(--ink)}
+kbd {display:inline-block;background:var(--surface);font-size:14px}
+details {border-top:1px solid var(--border);padding:16px 0}
+details:first-of-type {margin-top:28px}
+summary {color:var(--purple);cursor:pointer;font-weight:600}
+section p {margin-top:8px;color:var(--secondary);font-size:15px}
+section label {margin:20px 0 0}
+.example {color:var(--purple);font-weight:500;font-size:14px}
+section .hint {margin-top:24px;border-top:1px solid var(--divider);padding-top:16px}
+@media(min-width:741px) and (min-height:760px) {section {position:sticky;top:22px}}
+@media(max-width:740px) {.guide {grid-template-columns:minmax(0,1fr);gap:12px;margin:20px 0 38px}}

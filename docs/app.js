@@ -1,4 +1,4 @@
-import { controller } from './core/fields.js'
+import { controller, navigationCommand } from './core/fields.js'
 import { speech } from './engine/speech.js'
 import { packs, allPacks, detector, packFor, ggufPacks, ggufFor } from './engine/catalog.js'
 import { stored, removePacks } from './engine/models.js'
@@ -43,7 +43,7 @@ for (let i=0; i<29; i++) {
   el('lines').append(path)
 }
 
-let phase = 'idle', target, example, revision = 0
+let phase = 'idle', target, targetType, targetField, example, revision = 0
 function tell(message, error=false) {
   revision++
   status.textContent = message
@@ -61,41 +61,96 @@ function updateButtons() {
   el('apply').disabled = !text.value.trim() || phase !== 'idle'
   el('clear').disabled = !text.value || phase !== 'idle'
 }
-const fields = controller(form, (name,phrase) => {
+const fields = controller(form, (name,phrase,type,field) => {
+  targetField = field
+  targetType = type
   target = name
   example = phrase
   el('example').textContent = '“' + phrase + '”'
 })
-function apply(phrase) {
+let promptJob
+function spokenAnswer(field) {
+  if (field.type==='checkbox') return field.checked?'checked':'unchecked'
+  if (field.options) return field.value ? field.selectedOptions[0].label : ''
+  if (field.type==='date' && field.valueAsDate) {
+    return field.valueAsDate.toLocaleDateString('en-US',{dateStyle:'long',timeZone:'UTC'})
+  }
+  return field.type==='email' ? field.value.replace('@',' at ').replaceAll('.',' dot ') : field.value.trim()
+}
+async function readThenListen(error='',review=false) {
+  if (document.hidden) return
+  let prompt=target
+  if (review) {
+    const value=spokenAnswer(targetField)
+    prompt+=value ? '. Current value: '+value : '. Empty'
+  }
+  if (targetType==='checkbox') prompt+='. Yes or no?'
+  if (targetField.options) prompt+='. Options: '+[...targetField.options].filter(o=>o.value && !o.disabled).map(o=>o.label).join(', ')
+  if (targetType==='date') prompt+='. For example, today or tomorrow.'
+  if (targetType==='number') prompt+='. From '+targetField.min+' to '+targetField.max+'.'
+  if (error) prompt=error.includes(target) ? error : error+' '+prompt
+  setPhase('reading')
+  tell(prompt,!!error)
+  const job=promptJob={}
+  function listen() {
+    if (promptJob!==job) return
+    promptJob=null
+    setPhase('idle')
+    if (!document.hidden) mic.start(engine.value, language.value, targetType, true)
+  }
+  // Chrome can return an empty list while loading the system voices.
+  if (!window.speechSynthesis) return listen()
+  let voices=speechSynthesis.getVoices()
+  for (let i=0; !voices.length && i<15; i++) {
+    await new Promise(resolve=>setTimeout(resolve,100))
+    if (promptJob!==job) return
+    voices=speechSynthesis.getVoices()
+  }
+  const voice=voices.find(v=>v.localService && /^en\b/i.test(v.lang))
+  if (!voice) return listen()
+  const utterance=job.utterance=new SpeechSynthesisUtterance(prompt)
+  utterance.voice=voice
+  utterance.onend=utterance.onerror=listen
+  speechSynthesis.speak(utterance)
+}
+function apply(phrase,guided=false) {
   text.value = phrase
   updateButtons()
-  if (!phrase.trim()) return tell('No speech detected. Try again.',true)
-  try { tell(fields.apply(phrase)) }
-  catch (e) { tell(e.message,true) }
+  let advanced=false
+  const review=navigationCommand(phrase)==='back'
+  try {
+    if (!phrase.trim()) throw Error('No speech detected. Try again.')
+    tell(fields.apply(phrase,guided ? ()=>{advanced=true} : null))
+  } catch (e) {
+    if (guided) return readThenListen(e.message,review)
+    return tell(e.message,true)
+  }
+  if (advanced) readThenListen('',review)
 }
-const labels = {idle:'Start listening', loading:'Cancel loading', permission:'Cancel', live:'Stop listening', finishing:'Transcribing…'}
+const labels = {idle:'Start listening', reading:'Cancel prompt', loading:'Cancel loading', permission:'Cancel', live:'Stop listening', finishing:'Transcribing…'}
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+function setPhase(next) {
+  phase = next
+  const busy = phase !== 'idle'
+  form.inert = busy
+  for (const control of [engine,language,el('models'),el('guide'),el('example'),el('resetForm'),text]) control.disabled = busy
+  if (engine.value === 'parakeet') language.disabled = true
+  if (phase === 'loading') text.value = ''
+  updateButtons()
+  record.classList.toggle('stop',busy)
+  record.classList.toggle('live',phase === 'live')
+  record.style.removeProperty('--glow')
+  el('wave').style.transform = ''
+  el('action').textContent = labels[next]
+  record.setAttribute('aria-label',labels[next])
+  el('progress').hidden = true
+  if (next === 'loading') tell('Preparing speech model…')
+  if (next === 'permission') tell('Waiting for microphone permission…')
+  if (next === 'live') tell('Listening for ' + target)
+  if (next === 'finishing') tell('Finishing ' + target + '…')
+}
 const mic = speech({
-  state(next) {
-    phase = next
-    const busy = phase !== 'idle'
-    form.inert = busy
-    for (const control of [engine,language,el('models'),el('guide'),el('example'),el('resetForm'),text]) control.disabled = busy
-    if (engine.value === 'parakeet') language.disabled = true
-    if (phase === 'loading') text.value = ''
-    updateButtons()
-    record.classList.toggle('stop',busy)
-    record.classList.toggle('live',phase === 'live')
-    record.style.removeProperty('--glow')
-    el('wave').style.transform = ''
-    el('action').textContent = labels[next]
-    record.setAttribute('aria-label',labels[next])
-    el('progress').hidden = true
-    if (next === 'loading') tell('Preparing speech model…')
-    if (next === 'permission') tell('Waiting for microphone permission…')
-    if (next === 'live') tell('Listening for ' + target)
-    if (next === 'finishing') tell('Finishing ' + target + '…')
-  },
+  state:setPhase,
   level(rms) {
     if (reduced.matches) return
     const power = Math.min(1, rms*9)
@@ -112,18 +167,25 @@ const mic = speech({
   fail:message => tell(message,true)
 })
 function cancel() {
+  const job=promptJob
+  promptJob=null
+  if (job?.utterance) speechSynthesis.cancel()
   mic.cancel()
   text.value = ''
   updateButtons()
-  tell('Canceled. No changes made.')
+  tell('Canceled for '+target+'.')
 }
 record.onclick = () => {
-  if (phase === 'idle') mic.start(engine.value, language.value)
+  if (phase === 'idle') {
+    window.speechSynthesis?.getVoices()
+    if (targetType==='checkbox') readThenListen()
+    else mic.start(engine.value, language.value, targetType, true)
+  }
   else if (phase === 'live') mic.stop()
   else cancel()
 }
 document.addEventListener('keydown', e => {
-  if (document.querySelector('dialog[open]') || e.repeat) return
+  if (e.defaultPrevented || document.querySelector('dialog[open]') || e.repeat) return
   if (e.altKey && e.code === 'KeyV') { e.preventDefault(); record.click() }
   if (e.key === 'Escape' && phase !== 'idle') cancel()
 })

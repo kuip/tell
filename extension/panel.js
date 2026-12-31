@@ -1,14 +1,14 @@
 import {speech} from './runtime/engine/speech.js'
 import {allPacks, detector, ggufPacks, ggufFor, packFor, packs} from './runtime/engine/catalog.js'
 import {stored,removePacks} from './runtime/engine/models.js'
-import {parse} from './runtime/core/fields.js'
+import {navigationCommand,parse} from './runtime/core/fields.js'
 import {fieldReader} from './reader.js'
 import {bindAutoRead} from './settings.js'
 
 const el = id => document.getElementById(id)
 const engine = el('engine'), language = el('language'), words = el('words'), record = el('record')
 const tabId = Number(new URL(parent.location.href).searchParams.get('tab'))
-const read=el('read'), autoRead=el('autoRead')
+const read=el('read'), autoRead=el('autoRead'), autoListen=el('autoListen')
 let focusId
 const reader=fieldReader(chrome.tts,(active,error)=>{
   if (!active) focusId=null
@@ -23,7 +23,8 @@ const mb = size => (size/1e6).toFixed(1)+' MB'
 const selected = () => packFor(language.value,engine.value)
 let target, phase='idle', undo=false, revision=0, preferred='en', writing=false
 function request(action,value) {
-  return chrome.tabs.sendMessage(tabId,{kind:'edit',action,value,id:target.id},{documentId:target.owner})
+  const advance=action==='apply' && autoListen.checked
+  return chrome.tabs.sendMessage(tabId,{kind:'edit',action,value,id:target.id,advance},{documentId:target.owner})
     .catch(()=>({error:'Select the field again.'}))
 }
 function status(text,error=false) {
@@ -62,33 +63,52 @@ function update() {
   record.disabled=!target||writing||phase==='finishing'
   read.disabled=!target||busy||checking
   updateTranscript()
-  el('undo').disabled=busy||writing||!undo
+  el('undo').disabled=writing||!undo||(busy && !target?.advanced)
   el('cancel').hidden=!busy
   record.classList.toggle('stop',busy)
   record.classList.toggle('live',phase==='live')
   record.setAttribute('aria-label',labels[phase])
   el('action').textContent=labels[phase]
 }
+async function prompt(field,navigated=false) {
+  if (!field || document.hidden || phase!=='idle') return
+  let promptField=field
+  if (navigated==='back') {
+    const answer=await request('readValue')
+    if (target!==field || document.hidden || phase!=='idle' || reader.active || writing) return
+    if (answer?.currentValue===undefined) return status(answer?.error||'Select the field again.',true)
+    promptField={...field,currentValue:answer.currentValue}
+  }
+  const listen=()=>{
+    if ((autoListen.checked || navigated) && target===field && !words.value && !el('manage').open) start()
+  }
+  if (navigated || field.advanced || autoRead.checked || field.choices) reader.speak(promptField,listen)
+  else listen()
+}
 function changeTarget(next) {
   if (!next || next.id===target?.id) return
+  checking=null
   reader.stop()
   if (phase!=='idle') mic.cancel()
   if (el('manage').open) el('manage').close()
   if (target) words.value=''
   target=next
-  writing=undo=false
+  writing=false
+  undo=!!next.advanced
   el('field').textContent=next.label
-  el('hint').textContent=({
-    email:'Try “alex at example dot com”.',date:'Try “tomorrow” or “next Friday”.',
-    number:'Say a number or type its digits.',time:'Use 24-hour time, for example 14:30.',
-    month:'Use a year and month, for example 2027-05.',week:'Use a year and week, for example 2027-W05.',
-    'datetime-local':'Use a local date and time, for example 2027-05-20T14:30.'
-  })[next.type] || 'Stop to review, or press Insert text while speaking.'
+  el('hint').textContent=next.choices ? 'Options: '+next.choices :
+    next.type==='number' ? numberHint() :
+    next.type==='email' ? 'Try “alex at example dot com”.' :
+    'With automatic listening on, pause to insert. Stop to review.'
   update()
-  describe()
-  if (autoRead.checked && !document.hidden) reader.speak(target)
+  if (next.undone) status('Edit undone')
+  else {
+    describe()
+    prompt(next,next.navigated)
+  }
 }
 function clearTarget() {
+  checking=null
   reader.stop()
   if (phase!=='idle') mic.cancel()
   target=null
@@ -99,20 +119,45 @@ function clearTarget() {
   status('The page changed. Select a field again.')
   update()
 }
-function formatted(phrase) {
-  const text=phrase.trim()
-  if (target.type==='number') {
-    const numeric=text.replace(/[.!?]$/,'')
-    if (/^-?\d+(?:\.\d+)?$/.test(numeric)) return numeric
-    return parse({...target,min:target.min||'-Infinity',max:target.max||'Infinity'},text)
-  }
-  if (['date','email','textarea'].includes(target.type)) return parse(target,text)
-  return parse({type:'text'},text)
+function numberHint() {
+  const {min,max}=target
+  if (min && max) return 'Say a number from '+min+' to '+max+'.'
+  if (min) return 'Say a number greater than or equal to '+min+'.'
+  if (max) return 'Say a number less than or equal to '+max+'.'
+  return 'Say a number.'
+}
+function retryInvalid(hint) {
+  const heard=words.value.trim().replace(/[.!?,…]+$/,'')
+  retry('You said “'+heard+'”. '+hint)
+}
+async function navigate(command) {
+  const field=target
+  words.value=''
+  writing=true
+  update()
+  const answer=await request(command)
+  if (field!==target) return
+  writing=false
+  update()
+  // A successful move arrives as a fresh target from the form document.
+  if (answer?.boundary) {
+    status(answer.boundary)
+    reader.speak({label:answer.boundary+' '+field.label,lang:field.lang,currentValue:answer.currentValue},()=>{
+      if (target===field && !words.value && !el('manage').open) start()
+    })
+  } else if (!answer?.moved) status(answer?.error||'Select the field again.',true)
 }
 async function apply(action) {
   if (writing || !target) return
-  const value=action==='undo'?null:formatted(words.value)
-  if (action!=='undo' && !value) return status('Check the transcript and try again.',true)
+  const value=action==='undo'?null:parse(target,words.value)
+  if (action!=='undo' && (value===null || value==='') && !target.choices) {
+    if (autoListen.checked) {
+      if (target.type==='number') return retryInvalid(numberHint())
+      return retry(target.type==='email' ? 'Say a valid email address, including the domain.' : 'Please try again.')
+    }
+    return status('Check the transcript and try again.',true)
+  }
+  reader.stop()
   const id=target.id
   writing=true
   update()
@@ -123,14 +168,28 @@ async function apply(action) {
     undo=answer.undo
     if (undo) words.value=''
     status(undo?'Inserted into '+target.label:'Edit undone')
+  } else if (answer?.retry) {
+    Object.assign(target,answer.retry)
+    el('hint').textContent='Options: '+target.choices
+    const message='You said: '+words.value.trim()+' and it is not one of the options: '+target.choices
+    retry(message)
+  } else if (autoListen.checked && answer?.invalid) {
+    retry(answer.error)
   } else status(answer?.error||'Select the field again.',true)
   update()
 }
+function retry(message) {
+  const field=target
+  status(message,true)
+  if (!document.hidden) reader.speak({label:message,lang:field.lang},()=>{
+    if (autoListen.checked && field===target && !el('manage').open) start()
+  })
+}
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
-let checking=false
+let checking=null
 function setupRequired() {
   el('permission').hidden=false
-  status('Finish microphone setup in a Tell tab, then press Start listening.')
+  status('Finish microphone setup in the Tell tab, then return to your form.')
 }
 async function openSetup() {
   setupRequired()
@@ -141,20 +200,20 @@ async function openSetup() {
   }
 }
 async function start() {
-  if (checking) return
+  if (checking || !target || document.hidden || phase!=='idle' || writing) return
   reader.stop()
-  checking=true
+  const check=checking={}
   read.disabled=true
   const field=target
   try {
     // Chrome can dismiss a first-use prompt in its side panel. Ask in a
     // regular extension tab before downloading or initializing the model.
     const permission=await navigator.permissions.query({name:'microphone'}).catch(()=>null)
-    if (field!==target || document.hidden) return
+    if (check!==checking || field!==target || document.hidden) return
     if (permission && permission.state!=='granted') return await openSetup()
-    mic.start(engine.value,language.value)
+    mic.start(engine.value,language.value,field.type,autoListen.checked)
   } finally {
-    checking=false
+    if (checking===check) checking=null
     update()
   }
 }
@@ -168,7 +227,7 @@ const mic=speech({
       status('Preparing speech model…')
     }
     if (next==='permission') status('Waiting for microphone permission…')
-    if (next==='live') status('Listening…')
+    if (next==='live') status(autoListen.checked?'Listening… Pause after your answer.':'Listening…')
     if (next==='finishing') status('Finishing transcription…')
     el('progress').hidden=true
     record.style.removeProperty('--glow')
@@ -191,11 +250,17 @@ const mic=speech({
     words.scrollTop=words.scrollHeight
     updateTranscript()
   },
-  result(text) {
+  result(text,pausedAfterSpeech) {
+    const command=navigationCommand(text)
+    if (command) return navigate(command)
     words.value=text
     updateTranscript()
+    if (!text.trim() && pausedAfterSpeech) {
+      const hint=target.type==='number' ? numberHint() : target.choices ? 'Options: '+target.choices : 'Listening again.'
+      return retry('I didn’t catch that. '+hint)
+    }
     if (!text.trim()) return status('No speech detected. Try again.',true)
-    if (insertOnStop) apply('apply')
+    if (pausedAfterSpeech || insertOnStop || target.choices) apply('apply')
     else status('Review the transcript, then press Insert text.')
   },
   fail(message) {
@@ -205,6 +270,8 @@ const mic=speech({
   }
 })
 function cancel() {
+  checking=null
+  reader.stop()
   mic.cancel()
   words.value=''
   update()
@@ -238,6 +305,7 @@ async function showModels() {
 async function init() {
   for (const pack of ggufPacks) engine.add(new Option(pack.title,pack.engine))
   try {
+    autoListen.checked=localStorage.getItem('tell-auto-listen')!=='false'
     const saved=localStorage.getItem('tell-engine')
     if (ggufFor(saved)) engine.value=saved
     preferred=localStorage.getItem('tell-lang')||'en'
@@ -255,6 +323,11 @@ async function init() {
   }
   if (!tabId) return
   el('settings').onclick=()=>chrome.runtime.openOptionsPage()
+  autoListen.onchange=()=>{
+    try {localStorage.setItem('tell-auto-listen',autoListen.checked)} catch {}
+    if (autoListen.checked) prompt(target)
+    else if (phase!=='idle' || checking) cancel()
+  }
   await bindAutoRead(autoRead,enabled=>{
     if (!enabled) reader.stop()
     else if (!read.disabled) reader.speak(target)
@@ -262,6 +335,12 @@ async function init() {
   function receive(message) {
     if (message.kind==='target') changeTarget(message.target)
     if (message.kind==='lost' && message.id===target?.id) clearTarget()
+    if (message.kind==='suspend' && (reader.active || checking || phase!=='idle')) cancel()
+    if (message.kind==='focus' && !document.hidden && message.follow && autoListen.checked &&
+        !writing && !el('manage').open && (phase!=='idle' || !words.value)) {
+      chrome.tabs.sendMessage(tabId,{kind:'adopt',id:message.id},{documentId:message.owner}).catch(()=>{})
+      return
+    }
     if (message.kind==='focus' && autoRead.checked && !read.disabled && !document.hidden) {
       reader.stop()
       focusId=message.id
@@ -305,8 +384,9 @@ async function init() {
     else if (phase==='live') mic.stop()
     else cancel()
   }
-  words.oninput=updateTranscript
+  words.oninput=()=>{reader.stop();updateTranscript()}
   el('clear').onclick=()=>{
+    reader.stop()
     if (phase!=='idle') mic.cancel()
     words.value=''
     updateTranscript()
@@ -318,7 +398,11 @@ async function init() {
       mic.stop()
     } else if (phase==='idle') apply('apply')
   }
-  el('undo').onclick=()=>apply('undo')
+  el('undo').onclick=()=>{
+    checking=null
+    if (phase!=='idle') cancel()
+    apply('undo')
+  }
   el('close').onclick=close
   el('cancel').onclick=cancel
   el('models').onclick=()=>{showModels();el('manage').showModal()}
@@ -331,13 +415,14 @@ async function init() {
     if (e.altKey&&e.code==='KeyV') {e.preventDefault();record.click()}
   })
   document.addEventListener('visibilitychange',async()=>{
-    if (document.hidden) reader.stop()
+    if (document.hidden) {checking=null;reader.stop()}
     if (document.hidden && phase!=='idle') cancel()
     if (document.hidden || el('permission').hidden) return
     const permission=await navigator.permissions.query({name:'microphone'}).catch(()=>null)
     if (permission?.state==='granted' && phase==='idle') {
       el('permission').hidden=true
-      status('Microphone ready. Press Start listening.')
+      status('Microphone ready.')
+      prompt(target)
     }
   })
   window.addEventListener('pagehide',()=>{reader.stop();mic.cancel(true)})

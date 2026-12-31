@@ -1,7 +1,8 @@
 import {recognize} from './recognition.js'
+import {retryAnswer} from './answers.js'
 
-let session, recording
-function partial(text) { postMessage({type:'partial', recording, text}) }
+let session, recording, retrying
+function partial(text) { if (!retrying) postMessage({type:'partial', recording, text}) }
 
 // The GPU can suspend tell_step. Serialize incoming frames, Stop, Cancel
 // and subsequent recordings so none can re-enter a suspended decoder.
@@ -28,7 +29,16 @@ async function handle(data) {
         await session.push(data.chunk, lag <= 120)
         break
       }
-      case 'stop': postMessage({type: 'final', recording, text: await session.finish(), gpu:session.stats}); break
+      case 'stop': {
+        let text = await session.finish()
+        if (data.retry) {
+          retrying = true
+          try { text = await retryAnswer(session,text,data.retry) }
+          finally { retrying = false }
+        }
+        postMessage({type:'final', recording, text, gpu:session.stats})
+        break
+      }
     }
   } catch (error) {
     postMessage({type: 'error', recording, message: error.message})

@@ -16,8 +16,8 @@ async function check() {
     const stream=await navigator.mediaDevices.getUserMedia({audio:true})
     stream.getTracks().forEach(track=>track.stop())
     title.textContent='Microphone ready'
-    status.textContent='Return to your form and press Start listening in Tell.'
-    help.textContent='The microphone is off until you start dictation.'
+    status.textContent='Return to your form to continue dictating.'
+    help.textContent='Tell starts listening on return if Listen automatically is on.'
     button.textContent='Return to form'
     button.onclick=()=>window.close()
   } catch (error) {

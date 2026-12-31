@@ -3,7 +3,7 @@
 export const runtimeFiles = [
   'style.css', 'core/fields.js',
   'engine/catalog.js', 'engine/mic.js', 'engine/models.js', 'engine/runtimes.js',
-  'engine/speech.js', 'engine/worker.js', 'engine/recognition.js',
+  'engine/speech.js', 'engine/answers.js','engine/worker.js', 'engine/recognition.js',
   'engine/webgpu.js', 'engine/zipformer.js', 'engine/gguf.js', 'engine/gguf-gpu.js', 'engine/gguf.wgsl',
   'engine/decoder.js', 'engine/decoder.wgsl', 'vendor/blood-stt/stt-decode.wasm',
   'engine/zipformer.wgsl', 'engine/rnnt.wgsl',

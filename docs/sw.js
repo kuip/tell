@@ -1,13 +1,13 @@
 // Cache only this project's static shell. The model loader owns verified weights.
 const prefix = 'tell-shell-' + self.registration.scope
-const name = prefix + 'v13'
-const files = ['./','index.html','mark.svg','manifest.webmanifest','style.css','app.js',
+const name = prefix + 'v20'
+const files = ['./','index.html','extension.html','extension.css','mark.svg','manifest.webmanifest','style.css','app.js',
   'core/fields.js','engine/catalog.js','engine/mic.js','engine/models.js','engine/speech.js',
   'engine/recognition.js','engine/zipformer.js','engine/webgpu.js',
   'engine/gguf.js','engine/gguf-gpu.js','engine/gguf.wgsl',
   'engine/decoder.js', 'engine/decoder.wgsl', 'vendor/blood-stt/stt-decode.wasm',
   'engine/zipformer.wgsl','engine/rnnt.wgsl','vendor/blood-stt/stt-gpu.wasm',
-  'engine/worker.js','engine/runtimes.js','vendor/blood-stt/stt.wasm',
+  'engine/answers.js','engine/worker.js','engine/runtimes.js','vendor/blood-stt/stt.wasm',
   'vendor/blood-stt/stt-dot.wasm']
 const urls = files.map(path => new URL(path, self.registration.scope).href)
 self.addEventListener('install', e => e.waitUntil(caches.open(name).then(cache => cache.addAll(urls))))

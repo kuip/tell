@@ -39,10 +39,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   switch (message.kind) {
     case 'focus':
       if (!sender.tab.active) return
+      message.owner=sender.documentId
       silence()
       focusId=message.id
       chrome.tabs.sendMessage(tabId,message,route).then(async handled=>{
-        if (!handled && focusId===message.id) await reader.speak(message.field)
+        if (!handled && message.autoRead && focusId===message.id) await reader.speak(message.field)
         reply(true)
       },()=>reply(false))
       return true
@@ -56,6 +57,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       chrome.sidePanel.open({tabId})
       message.owner = sender.documentId
       break
+    case 'follow':
+      message.owner=sender.documentId
+      break
+    case 'suspend':
     case 'escape':
       silence()
       break

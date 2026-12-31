@@ -38,3 +38,53 @@ test('starting dictation during voice lookup cancels the pending announcement', 
   await reading
   assert.deepEqual(events,[true,false])
 })
+
+test('email examples follow the label after a pause and finish before listening', async () => {
+  const spoken=[]
+  let end, completed=false
+  const reader=fieldReader({
+    getVoices:async()=>[{voiceName:'Local',lang:'en',remote:false}],
+    speak(text,options) {spoken.push(text);end=()=>options.onEvent({type:'end'})},
+    stop(){}
+  },()=>{})
+  await reader.speak({lang:'en',label:'Email address',description:'you@example.com'},()=>{completed=true})
+  assert.deepEqual(spoken,['Email address'])
+  end()
+  assert.deepEqual(spoken,['Email address'])
+  await new Promise(resolve=>setTimeout(resolve,400))
+  assert.deepEqual(spoken,['Email address','you at example dot com'])
+  assert.equal(completed,false)
+  end()
+  assert.equal(completed,true)
+})
+
+test('back reads the actual email after the label instead of the placeholder',async()=>{
+  const spoken=[]
+  let end, completed=false
+  const reader=fieldReader({
+    getVoices:async()=>[{voiceName:'Local',lang:'en',remote:false}],
+    speak(text,options){spoken.push(text);end=()=>options.onEvent({type:'end'})},
+    stop(){}
+  },()=>{})
+  await reader.speak({lang:'en',label:'Email',description:'you@example.com',currentValue:'alice@example.org'},()=>{completed=true})
+  assert.deepEqual(spoken,['Email'])
+  end()
+  await new Promise(resolve=>setTimeout(resolve,400))
+  assert.deepEqual(spoken,['Email','Current value: alice at example dot org'])
+  assert.equal(completed,false)
+  end()
+  assert.equal(completed,true)
+})
+
+test('cancel during a prompt cannot restart the microphone', async () => {
+  let end
+  const reader=fieldReader({
+    getVoices:async()=>[{voiceName:'Local',lang:'en',remote:false}],
+    speak(text,options) {end=()=>options.onEvent({type:'end'})},
+    stop(){}
+  },()=>{})
+  await reader.speak({lang:'en',label:'Destination',choices:'London, Paris'},assert.fail)
+  reader.stop()
+  end()
+  assert.equal(reader.active,false)
+})

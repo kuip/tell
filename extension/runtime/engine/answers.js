@@ -1,0 +1,157 @@
+import {navigationCommand,normalize,parse} from '../core/fields.js'
+
+// The worklet delivers 40 ms at 16 kHz. Short answers can be over before
+// the first preview. Keep up to 1.2 s of activity plus a little context.
+const frame = 640
+const limit = 30
+const pause = 25
+const minActive = 2
+export function answerCapture(type, language) {
+  // Reassess the first frames when we learn the background level. A word
+  // can start on the very first frame, before we hear any room noise.
+  const levels = []
+  const recent = []
+  let peak = 0, held
+  function threshold() {
+    // Ignore digital silence at startup once we have a second of room
+    // sound. A single zero shouldn't make a quiet room look like speech.
+    const tail = levels.slice(-pause).sort((a,b)=>a-b)
+    const floor = tail.length===pause ? tail[5] : tail[0] || 0
+    return Math.max(0.0005, floor*2.5, peak*0.1)
+  }
+  function clip(cutoff) {
+    const first = levels.findIndex(n=>n>=cutoff)
+    const last = levels.findLastIndex(n=>n>=cutoff)
+    const offset = levels.length-recent.length
+    if (first<offset || last-first>=limit || levels.filter(n=>n>=cutoff).length<minActive) return
+    const frames = recent.slice(Math.max(0,first-offset-2),last-offset+9)
+    const samples = new Float32Array(frames.length*frame)
+    frames.forEach((chunk,i)=>samples.set(chunk,i*frame))
+    return {type,language,samples}
+  }
+  return {
+    push(chunk, rms, draft) {
+      peak = Math.max(peak,rms)
+      levels.push(rms)
+      recent.push(chunk.slice())
+      if (recent.length>limit+30) recent.shift()
+      if (levels.length<pause) return false
+      const cutoff = threshold()
+      if (held && rms>=held.cutoff) held=undefined
+      let active = 0
+      for (let i=levels.length-1; i>=0; i--) {
+        if (levels[i]<cutoff) continue
+        if (i>=levels.length-pause) return false
+        if (++active>=minActive) {
+          // A manual Stop can arrive long after the word leaves recent.
+          if (!held) held={cutoff,clip:clip(cutoff)}
+          return true
+        }
+      }
+      return draft && levels.slice(-pause).every(n=>n<Math.max(0.0005,peak*0.1))
+    },
+    retry() {
+      return held ? held.clip : clip(threshold())
+    }
+  }
+}
+
+// A short number may be below the recognizer's speech threshold. When
+// replaying two copies, accept a single number or two agreeing readings.
+// Never collapse digits in the user's original transcript.
+function repeatedNumber(text) {
+  const field = {type:'number'}
+  if (parse(field,text)!==null) return text
+  const pair = normalize(text).split(/[,.!?…]*\s+/)
+  if (pair.length!==2) return null
+  const first = parse(field,pair[0])
+  return first!==null && first===parse(field,pair[1]) ? first : null
+}
+
+// Only collapse copies we made ourselves. Preserve spelling and case,
+// and never merge two different guesses into the user's answer.
+function repeatedText(text) {
+  const words = text.trim().split(/\s+/)
+  if (words.length===1) return normalize(text) ? text.trim() : null
+  if (words.length%2) return null
+  const first = words.slice(0,words.length/2).join(' ')
+  const second = words.slice(words.length/2).join(' ')
+  return normalize(first)===normalize(second) ? first.replace(/[,!.?…]+$/,'') : null
+}
+
+// Re-decode a missed short answer with consistent leading and trailing
+// silence. Never substitute a speculative preview for a final transcript.
+export async function retryAnswer(session, text, {type,language,samples}) {
+  // A command is valid even where an ordinary word would fail validation.
+  if (navigationCommand(text)) return text
+  const calendar = ['date','datetime-local','time'].includes(type)
+  const numeric = type==='number'
+  const checkbox = type==='checkbox'
+  const structured = calendar || numeric || checkbox
+  const initial = !structured && /^\p{L}\.$/u.test(text.trim())
+  const word=normalize(text)
+  // A faint final consonant can change "back" to "bag" or "skip" to
+  // "skib". Never use a near match itself as a navigation command.
+  const checkCommand=/^(ba[a-z]{1,2}|ski[a-z]?)$/.test(word) && ['en','auto'].includes(language)
+  if (word && !initial && !checkCommand && (!structured || parse({type},text)!==null)) return text
+  let peak = 0
+  for (const sample of samples) peak = Math.max(peak,Math.abs(sample))
+  if (!peak) return text
+  const threshold = peak*0.02
+  const start = Math.max(0,samples.findIndex(n=>Math.abs(n)>threshold)-80)
+  const end = Math.min(samples.length,samples.findLastIndex(n=>Math.abs(n)>threshold)+160)
+  const gain = Math.min(64,0.35/peak)
+  // A single syllable may never trigger the model's voice detector.
+  // Give it two copies separated by 200 ms, then try a padded single.
+  const passes = checkCommand ? [[16,1,true]] :
+    numeric ? [[16,1,true],[4,1.15,true]] :
+    checkbox ? [[4,1.15,true],[4,1,true]] :
+    calendar ? [[4,1],[8,1.15]] : [[16,1,true],[4,1]]
+  // These fields normally use different padding. Give missed commands
+  // the same chance at recovery that they get in an ordinary text field.
+  if (!checkCommand && (calendar || checkbox) && (!word || /^[bs]$/.test(word))) passes.push([16,1,true,true])
+  for (const [lead,speed,double,commandOnly] of passes) {
+    const count = Math.floor((end-start)/speed)
+    const repeat = double ? count+5*frame : 0
+    const audio = new Float32Array((lead+14)*frame + count + repeat)
+    for (let i=0; i<count; i++) {
+      const position = start+i*speed
+      const j = Math.floor(position), t = position-j
+      audio[lead*frame+i] = gain*((1-t)*samples[j]+t*(samples[j+1] || 0))
+    }
+    if (double) audio.copyWithin(lead*frame+repeat, lead*frame, lead*frame+count)
+    session.start(language)
+    for (let i=0; i<audio.length; i+=frame) await session.push(audio.subarray(i,i+frame),false)
+    const second = await session.finish()
+    const reading = double ? repeatedText(second) : second
+    if (reading && navigationCommand(reading)) {
+      if (!word || (double && second.trim().split(/\s+/).length===2 && normalize(reading)[0]===word[0])) return reading
+      continue
+    }
+    if (checkCommand || commandOnly) return text
+    if (numeric) {
+      const number = repeatedNumber(second)
+      if (number!==null) return number
+      continue
+    }
+    if (double) {
+      if (checkbox) {
+        // In particular, "on check" is ambiguous. Require two matching
+        // readings of a recognized command before changing a checkbox.
+        if (reading && /\s/.test(second.trim()) && parse({type},reading)!==null) return reading
+        continue
+      }
+      // The model can abbreviate a syllable to an initial. Expand it
+      // only when both copies give the same word with that initial.
+      if (initial) {
+        const pair = second.trim().split(/\s+/).length===2
+        return pair && reading && normalize(reading).startsWith(normalize(text)) ? reading : text
+      }
+      if (reading) return reading
+      continue
+    }
+    if (!calendar || parse({type},second)) return second
+    if (!text.trim()) text = second
+  }
+  return text
+}

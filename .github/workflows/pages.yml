@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
+      - 'extension/**'
+      - 'package.json'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -26,6 +28,7 @@ jobs:
         with:
           node-version: 22
       - run: npm test
+      - run: npm run package:extension
       - uses: actions/upload-pages-artifact@v4
         with:
           path: docs
