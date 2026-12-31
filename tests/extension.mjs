@@ -3,6 +3,21 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runtimeFiles} from '../extension/assets.mjs'
 import {fieldReader,systemVoice} from '../extension/reader.js'
+import {spokenAddress,webAddress} from '../docs/core/address.js'
+
+test('address input keeps typed paths intact and expands spoken punctuation',()=>{
+  assert.equal(webAddress(' ExAmple.org/Case?dash=x#Part '),'https://example.org/Case?dash=x#Part')
+  assert.equal(webAddress('http://localhost:4173/test'),'http://localhost:4173/test')
+  assert.equal(webAddress('127.0.0.1:4173'),'https://127.0.0.1:4173/')
+  assert.equal(webAddress(spokenAddress('Example dot com.')),'https://example.com/')
+  assert.equal(webAddress(spokenAddress('W W W dot Example dot org slash my dash page.')),'https://www.example.org/my-page')
+  assert.equal(webAddress(spokenAddress('HTTP colon slash slash localhost colon 8080.')),'http://localhost:8080/')
+  for (const value of ['', 'https://', 'example.', 'example.c', 'unfinished', '123', 'bad domain.com',
+    'chrome://extensions', 'file:///etc/hosts', 'javascript:alert(1)', 'data:text/html,hello',
+    'https://user:pass@example.org', 'invalid@site.org','ftp://example.org']) {
+    assert.equal(webAddress(value),null,value)
+  }
+})
 
 test('the unpacked extension contains the current Pages styles and speech runtime', () => {
   for (const file of runtimeFiles) {

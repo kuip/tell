@@ -74,6 +74,19 @@ test('commands bypass field-specific retries and can recover without a preview',
   assert.equal(results.length,0)
 })
 
+test('URL dictation retries incomplete domains and preserves valid final addresses',async()=>{
+  const input=answerCapture('address','en')
+  for (let i=0;i<48;i++) frame(input,0.03)
+  for (let i=0;i<25;i++) frame(input,0)
+  const clip=input.retry()
+  const results=['Example.com. Example.com.', 'Wrong. Wrong.', 'Still incomplete.']
+  const session={start(){},push(){},finish(){return results.shift()}}
+  assert.equal(await retryAnswer(session,'Example dot com.',clip),'Example dot com.')
+  assert.equal(await retryAnswer(session,'Example.c.',clip),'Example.com')
+  assert.equal(await retryAnswer(session,'Exactly.',clip),'Exactly.')
+  assert.equal(results.length,0)
+})
+
 test('one short answer can finish without a preview, even at microphone startup',()=>{
   for (const delay of [0,100]) {
     const input=capture()

@@ -422,13 +422,13 @@ try {
   assert.equal(downloads,playback?2:0)
   assert.ok(!errors.length,errors.join('; '))
   console.log('Passed page resizing, inline graphics, field targeting, sensitive controls, undo, validation, dynamic fields and cross-origin frame tests.')
+  await field('full').fill('')
+  await field('full').press('Alt+v')
+  const frame=await opening()
+  await focused(field('full'))
   if (playback) {
-    await field('full').fill('')
-    await field('full').press('Alt+v')
-    const frame=await opening()
-    await focused(field('full'))
-    // Override only explicitly queued final transcripts. Everything else,
-    // including the microphone, previews and pause detection, stays live.
+    // Override only explicitly queued transcripts. The microphone,
+    // worker and pause detection stay live.
     await frame.evaluate(doc=>{
       const w=doc.defaultView
       w.commands=[]
@@ -437,6 +437,7 @@ try {
           super(...args)
           this.addEventListener('message',({data})=>{
             if (data.type==='final' && w.commands.length) data.text=w.commands.shift()
+            if (data.type==='partial' && w.urlPreview) data.text=w.urlPreview
           })
         }
       }
@@ -585,7 +586,40 @@ try {
     assert.equal(downloads,2)
     console.log('Passed automatic listening on click and Tab, spoken selection, rejection and hands-free retry.')
     console.log('Passed local dictation, live Clear and Insert text, review, editing, target switching and model reuse.')
+    await frame.click('autoListen')
+    await frame.evaluate(doc=>{
+      doc.defaultView.urlPreview='Preview dot example.'
+      doc.defaultView.commands.push('Final dot example slash guide.')
+    })
+    await frame.click('urlMic')
+    await frame.wait(doc=>doc.querySelector('#url').value==='Preview.example')
+    await page.waitForTimeout(2200)
+    assert.equal(page.url(),'https://form.example/')
+    await frame.click('urlMic')
+    await frame.wait(doc=>doc.querySelector('#url').value==='Final.example/guide')
+    await page.waitForURL('https://final.example/guide')
+    console.log('Passed URL dictation with a preview held longer than the navigation delay.')
   }
+  const address=async value=>frame.evaluate((doc,value)=>{
+    const input=doc.querySelector('#url')
+    input.focus()
+    input.value=value
+    input.dispatchEvent(new doc.defaultView.Event('input',{bubbles:true}))
+  },value)
+  const before=page.url()
+  await address('cancel.example')
+  await frame.evaluate(doc=>doc.querySelector('#url').dispatchEvent(new doc.defaultView.KeyboardEvent('keydown',{key:'Escape',bubbles:true})))
+  await frame.wait(doc=>doc.querySelector('#urlStatus').textContent.includes('canceled'))
+  await address('javascript:alert(1)')
+  await frame.wait(doc=>doc.querySelector('#urlStatus').classList.contains('error'))
+  assert.equal(page.url(),before)
+  await address('early.example')
+  await page.waitForTimeout(1200)
+  await address('last.example/Case?q=X')
+  await page.waitForTimeout(1200)
+  assert.equal(page.url(),before)
+  await page.waitForURL('https://last.example/Case?q=X')
+  console.log('Passed address editing, cancellation, invalid schemes and delayed navigation in the same tab.')
   assert.deepEqual(errors,[])
 } finally {
   await context.close()

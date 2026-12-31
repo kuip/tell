@@ -48,6 +48,17 @@
       <button id="insert" disabled>Insert text<svg viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
     </div>
     <p class="hint" id="hint">Stop to review, or press Insert text while speaking.</p>
+    <div class="address">
+      <label for="url">Go to URL</label>
+      <div class="addressBox">
+        <input id="url" type="url" placeholder="example.com" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="urlStatus">
+        <button id="urlMic" type="button" aria-label="Dictate URL" title="Dictate URL">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>
+        </button>
+      </div>
+      <p id="urlStatus" role="status"></p>
+    </div>
   </main>
   <footer class="row"><button id="models">Manage models</button><span>Audio stays here</span></footer>
   <dialog id="manage">

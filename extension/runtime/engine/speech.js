@@ -50,7 +50,10 @@ export function speech({state, progress, partial, result, level, fail}) {
     try {
       const pack = packFor(language, engine)
       if (!pack) throw Error('Choose a supported language for this engine.')
-      const key = engine + pack.file
+      // The TinyASR GPU decoder can lose the end of short spoken domains.
+      // Use the portable decoder for the panel's address field only.
+      const backend = answerType==='address' && engine==='blood' ? 'wasm' : undefined
+      const key = engine + pack.file + (backend || '')
       set('loading')
       context = new AudioContext()
       await context.resume()
@@ -68,7 +71,7 @@ export function speech({state, progress, partial, result, level, fail}) {
           signal.addEventListener('abort', () => reject(signal.reason), {once:true})
           worker.onerror = () => reject(Error('Cannot start the speech worker.'))
           worker.onmessage = ({data}) => data.type === 'ready' ? resolve() : reject(Error(data.message))
-          worker.postMessage({type:'load', model, vad}, [model,vad])
+          worker.postMessage({type:'load', model, vad, backend}, [model,vad])
         })
         loaded = key
       }

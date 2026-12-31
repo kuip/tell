@@ -1,12 +1,13 @@
 import {navigationCommand,normalize,parse} from '../core/fields.js'
+import {spokenAddress,webAddress} from '../core/address.js'
 
 // The worklet delivers 40 ms at 16 kHz. Short answers can be over before
-// the first preview. Keep up to 1.2 s of activity plus a little context.
+// the first preview. Keep up to 1.2 s of activity, or 4 s for a spoken URL.
 const frame = 640
-const limit = 30
 const pause = 25
 const minActive = 2
 export function answerCapture(type, language) {
+  const limit=type==='address' ? 100 : 30
   // Reassess the first frames when we learn the background level. A word
   // can start on the very first frame, before we hear any room noise.
   const levels = []
@@ -87,7 +88,9 @@ export async function retryAnswer(session, text, {type,language,samples}) {
   const calendar = ['date','datetime-local','time'].includes(type)
   const numeric = type==='number'
   const checkbox = type==='checkbox'
-  const structured = calendar || numeric || checkbox
+  const address = type==='address'
+  if (address && webAddress(spokenAddress(text))) return text
+  const structured = calendar || numeric || checkbox || address
   const initial = !structured && /^\p{L}\.$/u.test(text.trim())
   const word=normalize(text)
   // A faint final consonant can change "back" to "bag" or "skip" to
@@ -103,7 +106,8 @@ export async function retryAnswer(session, text, {type,language,samples}) {
   const gain = Math.min(64,0.35/peak)
   // A single syllable may never trigger the model's voice detector.
   // Give it two copies separated by 200 ms, then try a padded single.
-  const passes = checkCommand ? [[16,1,true]] :
+  const passes = address ? [[4,1,true],[4,1]] :
+    checkCommand ? [[16,1,true]] :
     numeric ? [[16,1,true],[4,1.15,true]] :
     checkbox ? [[4,1.15,true],[4,1,true]] :
     calendar ? [[4,1],[8,1.15]] : [[16,1,true],[4,1]]
@@ -124,6 +128,10 @@ export async function retryAnswer(session, text, {type,language,samples}) {
     for (let i=0; i<audio.length; i+=frame) await session.push(audio.subarray(i,i+frame),false)
     const second = await session.finish()
     const reading = double ? repeatedText(second) : second
+    if (address) {
+      if (reading && webAddress(spokenAddress(reading))) return reading
+      continue
+    }
     if (reading && navigationCommand(reading)) {
       if (!word || (double && second.trim().split(/\s+/).length===2 && normalize(reading)[0]===word[0])) return reading
       continue

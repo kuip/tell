@@ -4,10 +4,15 @@ import {stored,removePacks} from './runtime/engine/models.js'
 import {navigationCommand,parse} from './runtime/core/fields.js'
 import {fieldReader} from './reader.js'
 import {bindAutoRead} from './settings.js'
+import {addressBar} from './address.js'
+import {spokenAddress} from './runtime/core/address.js'
 
 const el = id => document.getElementById(id)
 const engine = el('engine'), language = el('language'), words = el('words'), record = el('record')
 const tabId = Number(new URL(parent.location.href).searchParams.get('tab'))
+const url=el('url'), urlMic=el('urlMic')
+const address=addressBar(url,el('urlStatus'),tabId)
+let urlSession, setupUrl=false
 const read=el('read'), autoRead=el('autoRead'), autoListen=el('autoListen')
 let focusId
 const reader=fieldReader(chrome.tts,(active,error)=>{
@@ -53,17 +58,23 @@ function languages() {
 let insertOnStop=false
 const labels={idle:'Start listening',loading:'Cancel loading',permission:'Cancel',live:'Stop listening',finishing:'Transcribing…'}
 function updateTranscript() {
-  el('clear').disabled=writing||!words.value
-  el('insert').disabled=writing||!target||(phase!=='idle' && phase!=='live')||!words.value.trim()
+  el('clear').disabled=!!urlSession||writing||!words.value
+  el('insert').disabled=!!urlSession||writing||!target||(phase!=='idle' && phase!=='live')||!words.value.trim()
 }
 function update() {
   const busy=phase!=='idle'
   for (const control of [engine,language,el('models'),words]) control.disabled=busy||writing
   if (engine.value==='parakeet') language.disabled=true
-  record.disabled=!target||writing||phase==='finishing'
+  record.disabled=(!target && !urlSession)||writing||phase==='finishing'
+  url.disabled=writing
+  urlMic.disabled=writing||phase==='finishing'
+  urlMic.classList.toggle('stop',!!urlSession)
+  urlMic.title=urlSession ? (phase==='live'?'Stop URL dictation':'Cancel URL dictation') : 'Dictate URL'
+  urlMic.setAttribute('aria-label',urlMic.title)
+  el('field').textContent=urlSession?'Go to URL':target?.label||'Select a field'
   read.disabled=!target||busy||checking
   updateTranscript()
-  el('undo').disabled=writing||!undo||(busy && !target?.advanced)
+  el('undo').disabled=!!urlSession||writing||!undo||(busy && !target?.advanced)
   el('cancel').hidden=!busy
   record.classList.toggle('stop',busy)
   record.classList.toggle('live',phase==='live')
@@ -87,6 +98,7 @@ async function prompt(field,navigated=false) {
 }
 function changeTarget(next) {
   if (!next || next.id===target?.id) return
+  resetAddress()
   checking=null
   reader.stop()
   if (phase!=='idle') mic.cancel()
@@ -95,7 +107,6 @@ function changeTarget(next) {
   target=next
   writing=false
   undo=!!next.advanced
-  el('field').textContent=next.label
   el('hint').textContent=next.choices ? 'Options: '+next.choices :
     next.type==='number' ? numberHint() :
     next.type==='email' ? 'Try “alex at example dot com”.' :
@@ -108,12 +119,12 @@ function changeTarget(next) {
   }
 }
 function clearTarget() {
+  resetAddress()
   checking=null
   reader.stop()
   if (phase!=='idle') mic.cancel()
   target=null
   writing=undo=insertOnStop=false
-  el('field').textContent='Select a field'
   el('hint').textContent='Choose the microphone beside a field or press Alt+V in it.'
   el('permission').hidden=true
   status('The page changed. Select a field again.')
@@ -199,8 +210,9 @@ async function openSetup() {
     status('Could not open microphone setup. Try again.',true)
   }
 }
-async function start() {
-  if (checking || !target || document.hidden || phase!=='idle' || writing) return
+async function start(forUrl=false,fromFocus=false) {
+  if (checking || (!target && !forUrl) || document.hidden || phase!=='idle' || writing) return
+  address.cancel()
   reader.stop()
   const check=checking={}
   read.disabled=true
@@ -210,8 +222,16 @@ async function start() {
     // regular extension tab before downloading or initializing the model.
     const permission=await navigator.permissions.query({name:'microphone'}).catch(()=>null)
     if (check!==checking || field!==target || document.hidden) return
-    if (permission && permission.state!=='granted') return await openSetup()
-    mic.start(engine.value,language.value,field.type,autoListen.checked)
+    if (permission && permission.state!=='granted') {
+      if (fromFocus) return
+      setupUrl=forUrl
+      return await openSetup()
+    }
+    if (forUrl) {
+      urlSession={original:url.value}
+      address.show('Preparing URL dictation…')
+    }
+    mic.start(engine.value,language.value,forUrl?'address':field.type,autoListen.checked)
   } finally {
     if (checking===check) checking=null
     update()
@@ -222,12 +242,14 @@ const mic=speech({
     phase=next
     if (next==='loading') {
       insertOnStop=false
-      words.value=''
+      if (!urlSession) words.value=''
       el('permission').hidden=true
       status('Preparing speech model…')
     }
     if (next==='permission') status('Waiting for microphone permission…')
     if (next==='live') status(autoListen.checked?'Listening… Pause after your answer.':'Listening…')
+    if (urlSession && next==='live') address.show('Listening… Try “example dot com”.')
+    if (urlSession && next==='finishing') address.show('Finishing URL…')
     if (next==='finishing') status('Finishing transcription…')
     el('progress').hidden=true
     record.style.removeProperty('--glow')
@@ -246,11 +268,26 @@ const mic=speech({
     el('wave').style.transform='scaleY('+(0.65+power*0.7)+')'
   },
   partial(text) {
+    if (urlSession) {
+      url.value=spokenAddress(text)
+      return
+    }
     words.value=text
     words.scrollTop=words.scrollHeight
     updateTranscript()
   },
   result(text,pausedAfterSpeech) {
+    if (urlSession) {
+      const original=urlSession.original
+      urlSession=null
+      update()
+      url.value=spokenAddress(text)
+      if (!url.value) {
+        url.value=original
+        address.show('No address detected. Try again.',true)
+      } else address.schedule()
+      return status('URL dictation finished.')
+    }
     const command=navigationCommand(text)
     if (command) return navigate(command)
     words.value=text
@@ -264,27 +301,43 @@ const mic=speech({
     else status('Review the transcript, then press Insert text.')
   },
   fail(message) {
+    if (urlSession) {
+      resetAddress()
+      address.show(message,true)
+      update()
+    }
     if (/microphone access/i.test(message)) {
       setupRequired()
     } else status(message,true)
   }
 })
+function resetAddress() {
+  address.cancel()
+  if (urlSession) url.value=urlSession.original
+  urlSession=null
+  setupUrl=false
+}
 function cancel() {
   checking=null
   reader.stop()
+  if (urlSession) resetAddress()
+  else words.value=''
   mic.cancel()
-  words.value=''
   update()
   status('Canceled. No changes made.')
 }
 function close() {
+  resetAddress()
   reader.stop()
   mic.cancel(true)
   if (chrome.sidePanel.close) chrome.sidePanel.close({tabId})
   else chrome.runtime.sendMessage({kind:'closePanel',tabId})
 }
 function escape() {
-  if (reader.active) reader.stop()
+  if (address.pending) {
+    address.cancel()
+    address.show('Navigation canceled.')
+  } else if (reader.active) reader.stop()
   else if (phase!=='idle') cancel()
   else close()
 }
@@ -322,10 +375,41 @@ async function init() {
     el('lines').append(path)
   }
   if (!tabId) return
+  function focusAddress() {
+    checking=null
+    reader.stop()
+    if (phase!=='idle' && !urlSession) cancel()
+  }
+  url.onfocus=()=>{
+    if (urlSession) return
+    focusAddress()
+    if (autoListen.checked && !url.value) start(true,true)
+  }
+  url.oninput=event=>{
+    // An edit takes priority over microphone setup and any queued final.
+    const value=url.value
+    focusAddress()
+    if (urlSession) cancel()
+    url.value=value
+    if (event.isComposing) address.cancel()
+    else address.schedule()
+  }
+  url.oncompositionstart=()=>address.cancel()
+  url.oncompositionend=()=>address.schedule()
+  urlMic.onclick=()=>{
+    if (urlSession) {
+      if (phase==='live') mic.stop()
+      else cancel()
+    } else {
+      focusAddress()
+      start(true)
+    }
+  }
   el('settings').onclick=()=>chrome.runtime.openOptionsPage()
   autoListen.onchange=()=>{
     try {localStorage.setItem('tell-auto-listen',autoListen.checked)} catch {}
-    if (autoListen.checked) prompt(target)
+    if (autoListen.checked && document.activeElement===url) start(true,true)
+    else if (autoListen.checked) prompt(target)
     else if (phase!=='idle' || checking) cancel()
   }
   await bindAutoRead(autoRead,enabled=>{
@@ -412,19 +496,26 @@ async function init() {
   document.addEventListener('keydown',e=>{
     if (e.repeat||el('manage').open) return
     if (e.key==='Escape') escape()
-    if (e.altKey&&e.code==='KeyV') {e.preventDefault();record.click()}
+    if (e.altKey&&e.code==='KeyV') {
+      e.preventDefault()
+      if (e.target===url || urlSession) urlMic.click()
+      else record.click()
+    }
   })
   document.addEventListener('visibilitychange',async()=>{
-    if (document.hidden) {checking=null;reader.stop()}
+    if (document.hidden) {checking=null;reader.stop();address.cancel()}
     if (document.hidden && phase!=='idle') cancel()
     if (document.hidden || el('permission').hidden) return
     const permission=await navigator.permissions.query({name:'microphone'}).catch(()=>null)
     if (permission?.state==='granted' && phase==='idle') {
       el('permission').hidden=true
       status('Microphone ready.')
-      prompt(target)
+      if (setupUrl) {
+        setupUrl=false
+        start(true)
+      } else prompt(target)
     }
   })
-  window.addEventListener('pagehide',()=>{reader.stop();mic.cancel(true)})
+  window.addEventListener('pagehide',()=>{address.cancel();reader.stop();mic.cancel(true)})
 }
 init()

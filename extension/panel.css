@@ -35,6 +35,17 @@ textarea {background:var(--transcript);resize:vertical;font-size:15px;min-height
 #insert:disabled {color:var(--purple);background:var(--inactive);opacity:1}
 #models,#done,#permission,#cancel {color:var(--purple)}
 .hint {margin:14px 0 5px}
+.address {margin-top:16px;padding-top:14px;border-top:1px solid var(--divider)}
+.address label {font-size:15px;font-weight:600}
+.addressBox {position:relative}
+#url {min-height:42px;padding:9px 46px 9px 12px}
+#urlMic {position:absolute;right:5px;top:50%;transform:translateY(-50%);width:32px;height:32px;border-radius:50%;color:var(--purple);background:var(--tint)}
+#urlMic:hover:enabled {background:var(--tint-hover)}
+#urlMic.stop {color:white;background:#d03960}
+#urlMic:not(.stop) svg:last-child,#urlMic.stop svg:first-child {display:none}
+#urlStatus {font-size:13px;color:var(--muted);margin-top:5px;overflow-wrap:anywhere}
+#urlStatus.error {color:var(--error)}
+#urlStatus:empty {display:none}
 footer.row {margin:auto 0 0;border-top:1px solid var(--divider)}
 footer button {font-size:13px}
 dialog {padding:18px;max-height:90vh}
