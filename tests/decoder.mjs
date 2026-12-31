@@ -50,7 +50,7 @@ test('TDT keeps frame ties and rejects blank IDs, backwards frames and out-of-ra
 })
 
 const folder=process.env.TELL_TEST_GGUF
-for(const pack of ggufPacks){
+for(const pack of ggufPacks.filter(pack=>pack.engine!=='qwen')){
   test(pack.title+' builds a bounded GPU decoder for short and full audio',{skip:!folder},()=>{
     const m=indexGGUF(readFileSync(folder+'/'+pack.file).buffer,true)
     const tdt=m.arch==='parakeet'

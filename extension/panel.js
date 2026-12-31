@@ -1,5 +1,6 @@
+import {bindSelection} from './runtime/engine/selection.js'
 import {speech} from './runtime/engine/speech.js'
-import {allPacks, detector, ggufPacks, ggufFor, packFor, packs} from './runtime/engine/catalog.js'
+import {allPacks, detector, packFor} from './runtime/engine/catalog.js'
 import {stored,removePacks} from './runtime/engine/models.js'
 import {navigationCommand,parse} from './runtime/core/fields.js'
 import {browserCommand} from './runtime/core/commands.js'
@@ -43,34 +44,18 @@ const reader=fieldReader(chrome.tts,(active,error)=>{
 const names = new Intl.DisplayNames(['en'], {type:'language'})
 const mb = size => (size/1e6).toFixed(1)+' MB'
 const selected = () => packFor(language.value,engine.value)
-let target, page, phase='idle', undo=false, revision=0, preferred='en', writing=false
+let target, page, phase='idle', undo=false, writing=false
 function request(action,value) {
   const advance=action==='apply' && autoListen.checked
   return chrome.tabs.sendMessage(tabId,{kind:'edit',action,value,id:target.id,advance},{documentId:target.owner})
     .catch(()=>({error:'Select the field again.'}))
 }
 function status(text,error=false) {
-  revision++
   el('status').textContent=text
   el('status').classList.toggle('error',error)
 }
-async function describe() {
-  const id=++revision
-  const pack=selected()
-  const bytes=(await stored(pack)?0:pack.size)+(await stored(detector)?0:detector.size)
-  if (revision===id) status(bytes ? mb(bytes)+' download on first use' : 'Model saved on this device')
-}
-function languages() {
-  const auto=engine.value==='parakeet'
-  language.replaceChildren()
-  if (auto) language.add(new Option('Automatic','auto'))
-  else {
-    const codes=[...(ggufFor(engine.value)?.languages ?? packs.flatMap(p=>p.languages))]
-    codes.sort((a,b)=>names.of(a).localeCompare(names.of(b)))
-    for (const code of codes) language.add(new Option(names.of(code),code))
-    language.value=codes.includes(preferred)?preferred:'en'
-  }
-  language.disabled=auto
+function describe() {
+  status(mic.ready ? 'Model ready · Live preview' : mic.downloading ? 'Preparing speech model…' : 'Choose a model or download it again.')
 }
 let insertOnStop=false
 const labels={idle:'Start listening',loading:'Cancel loading',permission:'Cancel',live:'Stop listening',finishing:'Transcribing…'}
@@ -81,6 +66,7 @@ function updateTranscript() {
 function update() {
   const busy=phase!=='idle'
   for (const control of [engine,language,el('models'),words]) control.disabled=busy||writing
+  if (phase==='loading' && mic.downloading) engine.disabled=language.disabled=false
   if (engine.value==='parakeet') language.disabled=true
   record.disabled=(!target && !urlSession && (!page || !!words.value && !busy))||writing||phase==='finishing'
   url.disabled=writing
@@ -118,9 +104,10 @@ function changeTarget(next) {
   resetAddress()
   checking=null
   reader.stop()
+  // A command preview is never a draft for a newly selected field.
+  if (target || phase!=='idle') words.value=''
   if (phase!=='idle') mic.cancel()
   if (el('manage').open) el('manage').close()
-  if (target) words.value=''
   target=next
   writing=false
   undo=!!next.advanced
@@ -256,12 +243,31 @@ async function apply(action) {
 function retry(message) {
   const field=target
   status(message,true)
-  if (!document.hidden) reader.speak({label:message,lang:field.lang},()=>{
+  if (!document.hidden) reader.speak({label:message,lang:field?.lang},()=>{
     if (autoListen.checked && field===target && !el('manage').open) start()
   })
 }
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 let checking=null
+function listenForCommands() {
+  if (page && !target && autoListen.checked && !words.value && !urlSession &&
+      !address.pending && document.activeElement!==url && !reader.active && !el('manage').open) start()
+}
+async function resumeListening() {
+  if (!autoListen.checked || words.value || phase!=='idle' || checking || reader.active ||
+      writing || el('manage').open || address.pending || document.activeElement===url) return
+  if (target) {
+    // A cached panel can still point at a field the user left while it was closed.
+    const field=target
+    const selection=await request('isFocused')
+    if (document.hidden || target!==field || phase!=='idle' || checking || reader.active ||
+        words.value || writing || !autoListen.checked) return
+    if (selection?.focused) return prompt(field)
+    page?.postMessage({kind:'deselect',id:field.id})
+    clearTarget()
+  }
+  listenForCommands()
+}
 function setupRequired() {
   el('permission').hidden=false
   status('Finish microphone setup in the Tell tab, then return to your form.')
@@ -283,7 +289,7 @@ async function start(forUrl=false,fromFocus=false) {
   const field=target
   try {
     // Chrome can dismiss a first-use prompt in its side panel. Ask in a
-    // regular extension tab before downloading or initializing the model.
+    // regular extension tab before opening the microphone.
     const permission=await navigator.permissions.query({name:'microphone'}).catch(()=>null)
     if (check!==checking || field!==target || document.hidden) return
     if (permission && permission.state!=='granted') {
@@ -312,19 +318,16 @@ const mic=speech({
       status('Preparing speech model…')
     }
     if (next==='permission') status('Waiting for microphone permission…')
-    if (next==='live') status(autoListen.checked?'Listening… Pause after your answer.':'Listening…')
+    if (next==='live') {
+      if (!target && !urlSession) status('Listening… Say “go to link 3” or “press button 2”.')
+      else status(autoListen.checked?'Listening… Pause after your answer.':'Listening…')
+    }
     if (urlSession && next==='live') address.show('Listening… Try “example dot com”.')
     if (urlSession && next==='finishing') address.show('Finishing URL…')
     if (next==='finishing') status('Finishing transcription…')
-    el('progress').hidden=true
     record.style.removeProperty('--glow')
     el('wave').style.transform=''
     update()
-  },
-  progress(n) {
-    el('progress').hidden=false
-    el('progress').value=n
-    status(n<1?'Loading model · '+Math.floor(n*100)+'%':'Starting engine…')
   },
   level(n) {
     if (reduced.matches) return
@@ -358,7 +361,8 @@ const mic=speech({
     if (!target) {
       words.value=''
       update()
-      return status('Try “go to link six” or “click send”.',true)
+      if (pausedAfterSpeech && autoListen.checked) return retry('Try “go to link 3” or “press button 2”.')
+      return status('Say “go to link 3” or “press button 2”.')
     }
     const command=navigationCommand(text)
     if (command) return navigate(command)
@@ -421,21 +425,15 @@ async function showModels() {
     if (saved) count++
     if (saved || pack===selected() || pack===detector) {
       const title=pack.title||pack.languages.map(code=>names.of(code)).join(', ')||'Voice detector'
-      rows.push(title+' · '+mb(pack.size)+(saved?' · Saved':' · Download on use'))
+      rows.push(title+' · '+mb(pack.size)+(saved?' · Saved':' · Not saved'))
     }
   }
   el('files').textContent=rows.join('\n')
   el('remove').disabled=!count
 }
 async function init() {
-  for (const pack of ggufPacks) engine.add(new Option(pack.title,pack.engine))
-  try {
-    autoListen.checked=localStorage.getItem('tell-auto-listen')!=='false'
-    const saved=localStorage.getItem('tell-engine')
-    if (ggufFor(saved)) engine.value=saved
-    preferred=localStorage.getItem('tell-lang')||'en'
-  } catch {}
-  languages()
+  try { autoListen.checked=localStorage.getItem('tell-auto-listen')!=='false' } catch {}
+  const prepareSelection=bindSelection(mic,describe,cancel)
   update()
   for (let i=0; i<29; i++) {
     const path=document.createElementNS('http://www.w3.org/2000/svg','path')
@@ -483,7 +481,8 @@ async function init() {
   autoListen.onchange=()=>{
     try {localStorage.setItem('tell-auto-listen',autoListen.checked)} catch {}
     if (autoListen.checked && document.activeElement===url) start(true,true)
-    else if (autoListen.checked) prompt(target)
+    else if (autoListen.checked && target) prompt(target)
+    else if (autoListen.checked) listenForCommands()
     else if (phase!=='idle' || checking) cancel()
   }
   await bindAutoRead(autoRead,enabled=>{
@@ -508,14 +507,41 @@ async function init() {
     if (message.kind==='stopFocus' && message.id===focusId) reader.stop()
     if (message.kind==='escape') escape()
   }
-  function connect() {
+  // Overlay ports carry no edits. Closing one hides the numbers even if
+  // Chrome keeps the side panel document alive in the background.
+  const overlays=new Set()
+  function showNumbers(documentId) {
+    if (document.hidden) return
+    const port=chrome.tabs.connect(tabId,{name:'tell-numbers',documentId})
+    overlays.add(port)
+    port.onDisconnect.addListener(()=>{
+      void chrome.runtime.lastError
+      overlays.delete(port)
+    })
+  }
+  function hideNumbers() {
+    for (const port of overlays) port.disconnect()
+    overlays.clear()
+  }
+  let waitingForVisibility=false
+  function connect(opening=false) {
     if (page) return
     page=chrome.tabs.connect(tabId,{frameId:0,name:'tell'})
+    showNumbers()
     update()
-    page.onMessage.addListener(receive)
+    // Wait for the page to report its selection. A later navigation also
+    // reconnects this port, but is not a request to open the microphone.
+    page.onMessage.addListener(message=>{
+      if (opening && message.kind==='noSelection') {
+        if (document.hidden) waitingForVisibility=true
+        else listenForCommands()
+      } else receive(message)
+    })
     page.onDisconnect.addListener(()=>{
       const failed=chrome.runtime.lastError
       page=null
+      waitingForVisibility=false
+      hideNumbers()
       // A navigation can replace the entire form. Never carry drafts to
       // the next document or disable the dock while it is opening.
       words.value=''
@@ -532,20 +558,12 @@ async function init() {
     page.postMessage({kind:'first'})
   })
   chrome.runtime.onMessage.addListener((message,sender)=>{
-    if (message.kind==='connectPanel' && sender.tab?.id===tabId && sender.frameId===0) connect()
+    if (sender.tab?.id!==tabId) return
+    if (message.kind==='connectPanel' && sender.frameId===0) connect()
+    if (message.kind==='frameReady' && sender.frameId!==0 && page) showNumbers(sender.documentId)
   })
-  connect()
+  connect(true)
   read.onclick=()=>reader.active?reader.stop():reader.speak(target)
-  engine.onchange=()=>{
-    try {localStorage.setItem('tell-engine',engine.value)} catch {}
-    languages()
-    describe()
-  }
-  language.onchange=()=>{
-    preferred=language.value
-    try {localStorage.setItem('tell-lang',preferred)} catch {}
-    describe()
-  }
   record.onclick=()=>{
     if (phase==='idle') start()
     else if (phase==='live') mic.stop()
@@ -585,10 +603,34 @@ async function init() {
       else record.click()
     }
   })
+  // Chrome can reuse the same panel document after a close. A tab switch
+  // also hides it, but returning to a tab should not restart a stopped mic.
+  let hiddenOnActiveTab
   document.addEventListener('visibilitychange',async()=>{
-    if (document.hidden) {checking=null;reader.stop();address.cancel();cancelLanding()}
-    if (document.hidden && phase!=='idle') cancel()
-    if (document.hidden || el('permission').hidden) return
+    if (document.hidden) {
+      hiddenOnActiveTab=chrome.tabs.get(tabId).then(tab=>tab.active,()=>false)
+      hideNumbers()
+      checking=null
+      reader.stop()
+      address.cancel()
+      cancelLanding()
+      if (phase!=='idle') cancel()
+      return
+    }
+    if (page) showNumbers()
+    const reopening=hiddenOnActiveTab
+    hiddenOnActiveTab=null
+    const opened=waitingForVisibility || await reopening
+    if (document.hidden) return
+    waitingForVisibility=false
+    if (opened) {
+      if (!mic.ready && !mic.downloading) prepareSelection()
+      try {autoListen.checked=localStorage.getItem('tell-auto-listen')!=='false'} catch {}
+    }
+    if (el('permission').hidden) {
+      if (opened) resumeListening()
+      return
+    }
     const permission=await navigator.permissions.query({name:'microphone'}).catch(()=>null)
     if (permission?.state==='granted' && phase==='idle') {
       el('permission').hidden=true
@@ -596,7 +638,8 @@ async function init() {
       if (setupUrl) {
         setupUrl=false
         start(true)
-      } else prompt(target)
+      } else if (target) prompt(target)
+      else listenForCommands()
     }
   })
   window.addEventListener('pagehide',()=>{address.cancel();reader.stop();mic.cancel(true)})

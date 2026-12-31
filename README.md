@@ -7,9 +7,9 @@ Fill out a form by voice. Tell uses the selected control to interpret what you s
 Run `npm start` with Python 3 installed and open [the local demo](http://127.0.0.1:4173/). No package installation is needed. Use HTTPS on other hosts. The microphone requires a secure context and browser permission.
 
 1. Select a field in the practice form. Start with Full name.
-2. Choose an engine and language. Check the download size before pressing the microphone or Alt+V. First use downloads the selected model and a shared 1.9 MB voice detector.
+2. The demo starts with Parakeet v3 and English. Opening the page prepares the selected model and shared 1.9 MB voice detector. Changing the engine or language immediately fetches any missing files. You can cancel the download or retry it without turning on the microphone.
 3. Say one answer and pause. Tell reads the next field with a local English voice if available and starts listening again. An invalid answer keeps you on the current field. Escape cancels the prompt or recording.
-4. Try “skip”, “back”, “go to destination”, “Paris”, “tomorrow”, “two”, “check” or “undo”. Enter a phrase in the transcript box to test the same behavior without a microphone or model download.
+4. Try “skip”, “back”, “go to destination”, “Paris”, “tomorrow”, “two”, “check” or “undo”. Enter a phrase in the transcript box to test the same behavior without using the microphone. You can cancel the model download and keep typing.
 
 The demo uses English commands and formatting rules. The language selector changes speech recognition. Free text can be dictated in any listed language. Nothing is submitted. The model host receives download requests. Audio, form values and transcripts stay in the browser.
 
@@ -17,15 +17,15 @@ The demo uses English commands and formatting rules. The language selector chang
 
 The [Pages workflow](.github/workflows/pages.yml) uses **GitHub Actions** as the [Pages publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) under **Settings → Pages → Build and deployment**. It runs the tests and deploys only `docs/` when the site, extension, package scripts or workflow change on `main`. It also supports manual runs. The deployment reports the HTTPS demo URL.
 
-The WASM binaries and WebGPU shaders ship with the site. The browser downloads models on demand. The page, manifest, worker and offline cache use relative URLs so the demo can run under a repository path such as `/tell/`.
+The WASM binaries and WebGPU shaders ship with the site. The browser downloads the selected model when the page opens or the selection changes. The page, manifest, worker and offline cache use relative URLs so the demo can run under a repository path such as `/tell/`.
 
 ## Chrome extension
 
-The [Chrome extension guide](docs/extension.html) includes installation steps and a practice form. Tell adds a purple number beside editable inputs, textareas and native selects. The same six engines, language options, live previews and model manager run in an iframe in [Chrome’s side panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel). Opening Tell narrows the webpage, including fixed headers and full-width forms. Closing it restores the available width. Chrome controls the side and width. To keep the form on the left, choose **Right** in [Settings → Appearance → Side panel](https://support.google.com/chrome/answer/13156494?hl=en).
+The [Chrome extension guide](docs/extension.html) includes installation steps and a practice form. While the panel is open, Tell adds a purple number beside editable inputs, textareas and native selects. The same seven engines, language options, live previews and model manager run in an iframe in [Chrome’s side panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel). Opening Tell narrows the webpage, including fixed headers and full-width forms. Closing it restores the available width. Chrome controls the side and width. To keep the form on the left, choose **Right** in [Settings → Appearance → Side panel](https://support.google.com/chrome/answer/13156494?hl=en).
 
 1. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select [`extension/`](extension/). The folder includes the runtime and styles. For an existing installation, update the same directory and click **Reload** on Tell. See [Chrome’s installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked).
-2. Reload a form. Click Tell’s toolbar icon to show or hide the panel. Click a field’s number or press **Alt+V** in the field to open Tell and select that field. Tell preserves any text selection for replacement. If the site replaces the field while resizing, the panel stays open and asks you to select the field again.
-3. **Listen automatically** is on by default. Choose **Allow** in the first-use microphone setup tab, then **Return to form**. Tell downloads the selected model and starts listening. With Tell open, click or Tab into another field to dictate there. Turn off **Listen automatically** to choose the engine and language and start recordings manually.
+2. Reload a form. Click Tell’s toolbar icon to show or hide the panel. With the panel open, click a field’s number to select it. You can also press **Alt+V** in a field to open Tell and select it. Tell preserves any text selection for replacement. If the site replaces the field while resizing, the panel stays open and asks you to select the field again.
+3. **Listen automatically** is on by default. Choose **Allow** in the first-use microphone setup tab, then **Return to form**. Tell prepares the selected model when the panel opens and starts listening once the microphone is allowed and the model is ready. With Tell open, click or Tab into another field to dictate there. Turn off **Listen automatically** to choose the engine and language and start recordings manually.
 4. Say your answer once, even if it’s a single word. With automatic listening on, Tell applies the final transcript after about a second of silence. For longer dictation with pauses, turn off **Listen automatically**. For text, **Stop listening** leaves the transcript in the panel for review. Edit it or type your own text, then choose **Insert text**.
 5. In a number field such as Travelers, say “two” and pause to enter 2 automatically. Tell checks the allowed range and step. For a native select, date, time, local date and time, month or week, wait for the choices, say an answer and pause. Say a label or “option two” for a list. “Today” and “now” both use the current local date. A date-time field also gets the current hour and minute. For a specific time, try “next Friday at two thirty PM”. Tell checks the field’s current options and constraints before applying the final answer. If it doesn’t match, Tell repeats the answer and choices and listens again on the same field. In manual mode use **Stop listening** to finish and **Start listening** to retry.
 6. With **Listen automatically** on, a valid answer moves focus to the next supported field in the same form. Tell reads the label before starting the microphone, even when **Auto-read** is off. An invalid answer keeps focus on the same field for another try. Tell stops at the end without submitting.
@@ -35,7 +35,7 @@ The [Chrome extension guide](docs/extension.html) includes installation steps an
 
 ### Navigate by voice
 
-Fields and buttons show their numbers on the main page. Opening the panel also shows link numbers. Each group starts at 1. Speak while Tell is listening, or use **Start listening** on a page with no field selected.
+Open the Tell panel to show field, link and button numbers. Each group starts at 1. With **Listen automatically** on, Tell listens for commands as soon as you open the panel, even without a selected input. Wait for **Listening…** and say “go to link 3” or “press button 2”. Closing the panel stops listening and hides all three groups.
 
 | Pages show | Say | Result |
 | --- | --- | --- |
@@ -65,7 +65,11 @@ If access is blocked, open **Chrome microphone settings** in the setup tab. [All
 
 The extension runs on HTTP and HTTPS pages where Chrome permits it, including embedded forms. It supports text, search, telephone, URL, email, number, date, time, local date and time, month and week inputs, textareas, checkboxes and native select menus. Passwords, disabled or read-only fields and controls marked for one-time codes or payment cards are excluded. Chrome internal pages and closed shadow roots can limit functionality.
 
-The [content script](extension/fields.js) keeps the selection and undo value in the form’s document. The [relay](extension/relay.js) opens a tab-specific dock. The [panel](extension/panel.js) sends the final text to the selected document through Chrome’s extension messaging API. The extension checks for intervening edits, dispatches input and change events, and never submits a form. Recognition runs locally with verified weights downloaded from Hugging Face on demand. Audio and drafts stay in the panel. Extension model storage is separate from the web demo.
+The [content script](extension/fields.js) keeps the selection and undo value in the form’s document. The [relay](extension/relay.js) opens a tab-specific dock. The [panel](extension/panel.js) sends the final text to the selected document through Chrome’s extension messaging API. The extension checks for intervening edits, dispatches input and change events, and never submits a form. Recognition runs locally with verified weights downloaded from Hugging Face on demand. Audio and drafts stay in the panel.
+
+The [Tell playground](https://kuip.github.io/tell/) and extension share verified models in the same regular Chrome profile. Changing the model or language in either interface updates the other. If their saved settings differ on first connection, the extension’s selection takes precedence. An active recording finishes with its original model and language. The playground uses the extension’s cache even when the panel is closed. If a model was downloaded on the website before you installed the extension, select it on the playground once after installation to import it locally. The original page copy stays available until removed. The playground’s Models dialog shows the storage locations. Remove shared files through **Manage models** in the extension. Without the extension, the playground continues to use its own cache.
+
+The [storage frame](extension/models.js) accepts requests from the Tell playground for specific model hashes in the bundled catalog. The extension verifies imported files before saving them, and the playground verifies the bytes it receives. Both interfaces use a per-file lock to prevent simultaneous downloads. To test sharing, set `TELL_TEST_PACKS` to the TinyASR fixture directory and run `npm run test:sharing`. Set `TELL_TEST_GGUF` to include the multi-part Parakeet test.
 
 ### Extension build and tests
 
@@ -73,26 +77,49 @@ Edit shared styles and speech code in `docs/`. Run `npm run build:extension` wit
 
 Run `npm run test:extension` with [Playwright and Chromium](https://playwright.dev/docs/chrome-extensions) installed. The test loads `extension/` in a temporary browser profile and checks microphone setup and recovery, page resizing, graphics with image loading disabled, and form editing. Set `TELL_TEST_PACKS` as described below and `TELL_MIC_WAV` to a WAV recording of “Alice Smith” to include microphone playback and real local transcription. Set `TELL_EXTENSION_DIR` to test an extracted package.
 
+Run `npm run test:commands` with `TELL_TEST_PACKS` to check numbered controls and automatic listening on fresh and reopened panels. For a speech test, set either `TELL_LINK_WAV` to a recording of “go to link three” or `TELL_BUTTON_WAV` to a recording of “press button two”. The commands act on a local test page.
+
 ## Browser runtime comparison
 
-**TinyASR** is the default. It has the smallest download and showed the first words soonest in the English browser test. **Whisper Base** used the least processing time on the travel clip and supports the most languages. **Canary Flash** showed its first words about as quickly as Whisper. Use the language menu to check which languages each model covers. Parakeet chooses its own language automatically.
+**Parakeet v3** is the default in both the demo and extension. Tell uses English for commands and form handling. Parakeet detects the spoken language automatically. The demo and extension restore your shared model and language before downloading any files. **TinyASR** has the smallest download and showed the first words soonest in the English browser test. **Whisper Base** used the least processing time on the travel clip and supports the most languages. **Canary Flash** showed its first words about as quickly as Whisper. Use the language menu to check which languages each model covers.
 
-TinyASR uses [Telegram language packs](https://huggingface.co/TelegramMessenger/TinyASR) covering 24 languages. Each of the five other engines uses one multilingual Q4_K_M GGUF file. Weights are downloaded on demand. The [catalog](docs/engine/catalog.js) pins the revision, size and SHA-256 digest of every file.
+TinyASR uses [Telegram language packs](https://huggingface.co/TelegramMessenger/TinyASR) covering 24 languages. Five engines use multilingual Q4_K_M GGUF files. Qwen uses a single multilingual Q4_K GGUF file. Weights are downloaded on selection. The [catalog](docs/engine/catalog.js) pins the revision, size and SHA-256 digest of every file.
 
 | Model | Language selection | Download | Weights |
 | --- | --- | ---: | --- |
-| TinyASR (default) | 24 languages across packs | 31–39 MB | [Telegram](https://huggingface.co/TelegramMessenger/TinyASR) |
+| TinyASR | 24 languages across packs | 31–39 MB | [Telegram](https://huggingface.co/TelegramMessenger/TinyASR) |
 | [Cohere Transcribe 2.0 Nano](https://docs.cohere.com/docs/transcribe) | 14 languages | 334.7 MB | [GGUF](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) |
 | [Whisper Base](https://huggingface.co/openai/whisper-base) | 99 languages | 58.9 MB | [GGUF](https://huggingface.co/handy-computer/whisper-base-gguf) |
-| [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | Automatic, 25 languages | 485.4 MB | [GGUF](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf) |
+| [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (default) | Automatic, 25 languages | 485.4 MB | [GGUF](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf) |
 | [Canary 180M Flash](https://huggingface.co/nvidia/canary-180m-flash) | English, French, German, Spanish | 139.2 MB | [GGUF](https://huggingface.co/handy-computer/canary-180m-flash-gguf) |
 | [Canary 1B v2](https://huggingface.co/nvidia/canary-1b-v2) | 25 languages | 735.5 MB | [GGUF](https://huggingface.co/handy-computer/canary-1b-v2-gguf) |
+| [Qwen3-ASR 0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) | 30 languages | 511.2 MB | [Q4_K GGUF](https://huggingface.co/sakasegawa/Qwen3-ASR-0.6B-GGUF) |
 
 Download sizes exclude the detector. The Models dialog lists saved files and can remove them. Tell stores verified weights in Cache Storage, splitting large files into 64 MiB parts. The service worker caches the page and runtime files. If storage is unavailable or the browser evicts data, the next session may need to download files again.
 
-All engines receive 40 ms frames of 16 kHz mono audio. The worker keeps one parsed model and detector in memory across recordings. Switching to another model on the next recording, removing downloads or closing the page releases them. Stopping or canceling clears the utterance. Each recording is limited to one minute.
+All engines receive 40 ms frames of 16 kHz mono audio. The worker keeps one parsed model and detector in memory across recordings. Switching to another model, removing downloads or closing the page releases them. Listening waits for a pending transfer and uses the verified selection. If a download fails or is canceled, use the download button to start it again. Stopping or canceling clears the utterance. Each recording is limited to one minute.
 
 The [Blood adapter](blood/recognizer.blood) exposes load, start, step and cancel operations for TinyASR (`tell_*`) and GGUF (`tell_gguf_*`). The [WASM patch](blood/wasm.patch) loads GGUF bytes directly in the worker and adds the encoder projection needed for Canary Flash. For TinyASR on the CPU it uses SIMD multiplication and addition, specializes single-row matrix products and spaces full-sentence corrections 800 ms apart during continuous speech. Different rounding and correction timing can affect recognition.
+
+### Qwen3-ASR compared with the other engines
+
+The [browser benchmark](bench/webgpu.mjs) ran in headless Chrome 159 on an Apple M1 Max. Times are median worker processing times for a **5.531 s** synthetic English travel request, with one warm-up and three timed runs per backend. Audio was queued immediately in 40 ms frames. Downloads, loading, real-time playback and form insertion are excluded. GGUF drafts were off. TinyASR still performs streaming revisions. The benchmark checks that the GPU actually ran and rejects unexpected CPU fallback.
+
+| Model | WASM | WebGPU | Sentence word errors | Short answers and commands correct |
+| --- | ---: | ---: | ---: | ---: |
+| Whisper Base | 281 ms | 69 ms | 4/105 | 5/6 |
+| Parakeet v3 | 1,072 ms | 94 ms | 0/105 | 6/6 |
+| Canary Flash | 345 ms | 101 ms | 0/105 | 4/6 |
+| Cohere Nano | 691 ms | 114 ms | 0/105 | 6/6 |
+| Canary 1B v2 | 1,696 ms | 199 ms | 0/105 | 6/6 |
+| **Qwen3-ASR 0.6B** | **3,788 ms** | **311 ms** | **0/105** | **6/6** |
+| TinyASR EN-RU-UK | 1,438 ms | 1,272 ms | 2/105 | 3/6 |
+
+[Per-clip transcripts and errors](bench/qwen.csv) cover a separate set of 12 synthetic English sentences across six voices, plus “Christian”, “two”, “today”, “now”, “go to link three” and “press button two”. Both backends had the same scores. Each clip was recognized once per backend without field-specific retries. Scoring ignores case and punctuation, treats 2 and 3 like their spoken forms, and counts word insertions, deletions and substitutions. Short clips must match in full. These samples cannot establish accuracy with other languages, microphones or speakers.
+
+Qwen processed the travel clip about 12.2 times faster on WebGPU than on WASM. Parakeet and Cohere achieved the same scores with less processing time. In a separate Qwen WebGPU run at playback speed, the first draft appeared at 743 ms, 11 previews arrived before Stop, and final text arrived 310 ms after Stop. That live run is a single observation.
+
+The [Qwen graph](docs/engine/qwen-graph.js) uses the 511,168,128-byte Q4_K file for both backends. It includes the tokenizer, audio encoder, projector and decoder. Tell extracts 128-bin log-mel frames in WASM and uses the same Silero voice detector as the other models. Each one-second chunk passes through three convolutions. Encoder attention spans up to eight seconds. For longer speech, Tell splits near a quiet point and carries the remaining audio forward. A split within a word can affect transcription. The decoder processes the language prompt and audio together, then reuses cached keys and values for each new token.
 
 ### Live previews
 
@@ -102,22 +129,22 @@ The `tell_gguf_preview` export reads the current audio without committing words 
 
 ### WebGPU and recovery
 
-The demo and extension automatically try WebGPU for all six models. The [worker](docs/engine/worker.js) requires a hardware adapter, enough buffer space, WebAssembly relaxed SIMD and JS Promise Integration. TinyASR also needs Float16Array. If GPU setup fails, Tell loads the usual WASM runtime. If the device fails during dictation, Tell [replays the current recording](docs/engine/recognition.js) in that runtime, suppresses duplicate previews and stays on the CPU until the worker is replaced. Stop waits for pending frames. Cancel clears the replay buffer.
+The demo and extension automatically try WebGPU for all seven models. The [worker](docs/engine/worker.js) requires a hardware adapter and enough buffer space. The six Blood engines also need WebAssembly relaxed SIMD and JS Promise Integration for GPU use. Qwen calls WebGPU directly and requires baseline WASM SIMD for its audio frontend. TinyASR also needs Float16Array. If GPU setup fails, Tell loads the usual WASM runtime. If the device fails during dictation, Tell [replays the current recording](docs/engine/recognition.js) in that runtime, suppresses duplicate previews and stays on the CPU until the worker is replaced. Stop waits for pending frames. Cancel clears the replay buffer.
 
 ### GGUF models on WebGPU
 
-The [GGUF reader and graph](docs/engine/gguf.js) support the five pinned files. The [WebGPU runtime](docs/engine/gguf-gpu.js) groups weights by layer and keeps the original quantization. The [WGSL kernels](docs/engine/gguf.wgsl) unpack matrix tiles during multiplication. Intermediate activations stay on the GPU. The model download and cache format are unchanged.
+The [GGUF reader](docs/engine/gguf.js) supports all six pinned files. The [WebGPU runtime](docs/engine/gguf-gpu.js) groups weights by layer and keeps the original quantization. The [WGSL kernels](docs/engine/gguf.wgsl) unpack matrix tiles during multiplication. Intermediate activations stay on the GPU. The model download and cache format are unchanged.
 
 - Whisper Base runs both convolutions, positional embeddings, Transformer blocks and the final encoder normalization on WebGPU.
 - Parakeet v3 and both Canary models use FastConformer with relative position attention, convolution and feed-forward layers.
 - Cohere Nano uses FastConformer with rotary attention, per-head RMS normalization and gated feed-forward layers.
 
-The [decoder bridge](blood/decoder.patch) sends normalized features and the language prompt to WebGPU. The [decoder graph](docs/engine/decoder.js) reads the encoder output directly on the GPU. The [token kernels](docs/engine/decoder.wgsl) perform projection, token prediction and greedy selection. They use subgroup reductions when a 32-thread workgroup fits in a subgroup and shared memory otherwise.
+For the five Blood GGUF engines, the [decoder bridge](blood/decoder.patch) sends normalized features and the language prompt to WebGPU. The [decoder graph](docs/engine/decoder.js) reads the encoder output directly on the GPU. The [token kernels](docs/engine/decoder.wgsl) perform projection, token prediction and greedy selection. They use subgroup reductions when a 32-thread workgroup fits in a subgroup and shared memory otherwise.
 
 - Whisper, Cohere and both Canary models cache the audio keys and values once per pass and extend the self-attention cache after each token. Whisper supports automatic language selection and suppresses disallowed tokens. Cohere shares keys and values across groups of heads.
 - Parakeet runs both LSTM layers, the joint network and token duration selection on the GPU. A blank advances through the audio without changing the prediction state.
 
-The worker reads back token IDs every six Transformer steps or sixteen Parakeet steps, including frame indices for Parakeet. It checks bounds and repeated phrases. WASM handles voice detection, feature extraction, prompt construction, spelling, phrase boundaries and retries. The worker retains the original GGUF buffer for CPU recovery. GPU weight sizes exclude scratch buffers, WASM memory and the retained model.
+The worker reads back token IDs every three Qwen steps, six other Transformer steps or sixteen Parakeet steps, including frame indices for Parakeet. It checks bounds and repeated phrases. WASM handles voice detection and feature extraction. Qwen uses JavaScript for prompt construction and byte decoding. The worker retains the original GGUF buffer for CPU recovery. GPU weight sizes exclude scratch buffers, WASM memory and the retained model.
 
 #### WebGPU kernel optimization measurements
 
@@ -224,15 +251,16 @@ node bench/webgpu.mjs canary-180m-flash-Q4_K_M.gguf silero_vad.onnx.gz en immedi
 node bench/webgpu.mjs cohere-transcribe-2.0-nano-Q4_K_M.gguf silero_vad.onnx.gz en immediate.raw
 node bench/webgpu.mjs parakeet-tdt-0.6b-v3-Q4_K_M.gguf silero_vad.onnx.gz auto immediate.raw
 node bench/webgpu.mjs canary-1b-v2-Q4_K_M.gguf silero_vad.onnx.gz en immediate.raw
+COMPARE=1 LIVE=0 PACE=0 RUNS=3 node bench/webgpu.mjs Qwen3-ASR-0.6B-Q4_K.gguf silero_vad.onnx.gz en immediate.raw p??.raw christian.raw two.raw today.raw now.raw link-three.raw press-two.raw
 ```
 
-For GGUF models, `BACKENDS=encoder,gpu` compares a WebGPU encoder with WASM decoding against a WebGPU encoder with GPU decoding. Add `LIVE=0 PACE=0` to measure processing time without live drafts. The default `BACKENDS=wasm,gpu` compares CPU inference against the current GPU path.
+Use `COMPARE=1` to time only the first clip and transcribe each additional clip once, retaining empty answers for scoring. Qwen supports `wasm` and `gpu`. For the five Blood GGUF models, `BACKENDS=encoder,gpu` compares a WebGPU encoder with WASM decoding against a WebGPU encoder with GPU decoding. Add `LIVE=0 PACE=0` to measure processing time without live drafts. The default `BACKENDS=wasm,gpu` compares CPU inference against the current GPU path.
 
 Set `BACKENDS=wasm` or `BACKENDS=gpu` to isolate a backend, `RUNS=5` to change the run count or `PACE=0` to measure processing time by sending all frames immediately. In unpaced mode use elapsed time, since Stop is queued before the worker has processed the clip. With `BACKENDS=gpu`, use `TELL_GPU_FAULT=setup` to withhold the shader or `TELL_GPU_FAULT=loss` to destroy the test device after one pass. For the GGUF decoder, `TELL_GPU_FAULT=decoder` destroys the device after its first token batch. All fault tests expect CPU recovery.
 
 ### Accelerated WASM
 
-All six engines share the [runtime](docs/engine/runtimes.js). For CPU inference it selects `stt-dot.wasm` when the browser supports the WebAssembly relaxed SIMD byte dot product and falls back to `stt.wasm` otherwise. Both builds use the same weights, preview scheduling rules and final decoder.
+The six Blood engines share the [runtime](docs/engine/runtimes.js). For CPU inference it selects `stt-dot.wasm` when the browser supports the WebAssembly relaxed SIMD byte dot product and falls back to `stt.wasm` otherwise. Both builds use the same weights, preview scheduling rules and final decoder.
 
 The [matrix kernel](blood/dot.c) computes up to four rows and sixteen outputs at once. It consumes the packed activations directly. Q4 weights fit in the instruction’s seven-bit input. For Q8 it splits the high bit from the other seven, then recombines the two sums. The kernel preserves the scale and rounding order. The [Blood patch](blood/dot.patch) and [linker wrapper](blood/link-dot.sh) accelerate groups of 32 through 4,096 weights in multiples of 32. Other sizes keep the portable calculation. In the English TinyASR pack most weights use groups of 64. The kernel accumulates both halves as integers before applying the shared scale once.
 
@@ -293,7 +321,9 @@ All six choices recognized “Alice Smith”. On the travel clip TinyASR sometim
 
 To rebuild the two CPU modules, use Blood 0.0.23 and LLVM with wasm32 support. Put `clang`, `llvm-nm` and `wasm-ld` on the build path. The optimized linker wrapper uses the Blood 0.0.23 wasm32 slice ABI. Run `blood/build.sh /path/to/blood-stt` with [this upstream source revision](https://github.com/forktheseguys/blood-stt/tree/31197d868e3adea8fa105a90e8cd4e63454e080d). The script builds in a temporary directory and leaves the upstream source untouched.
 
-Build both optional JSPI modules separately with `blood/build-gpu.sh /path/to/blood-stt` using the same revision and compiler. The [GPU patch](blood/webgpu.patch) passes feature frames for all engines and language-specific token IDs for TinyASR through the [wasm32 bridge](blood/gpu.c). The first module (`stt-gpu.wasm`) supports TinyASR and the GGUF encoder benchmark. The second (`stt-decode.wasm`) also applies [the decoder patch](blood/decoder.patch) to omit the WASM GGUF decoder weights and receive token IDs instead of encoder rows. Rebuild the extension after changing the runtime.
+Build the [Qwen kernels](qwen/kernels.c) with `sh qwen/build.sh`. The script produces the SIMD fallback and a relaxed SIMD build that uses 8-bit activations for single-token Q4_K products. Build the isolated Silero detector with `sh blood/build-vad.sh /path/to/blood-stt` using the same upstream revision. Run `npm run package:extension` to refresh the extension runtime and ZIP.
+
+Build both optional JSPI modules separately with `blood/build-gpu.sh /path/to/blood-stt` using the same revision and compiler. The [GPU patch](blood/webgpu.patch) passes feature frames for the Blood engines and language-specific token IDs for TinyASR through the [wasm32 bridge](blood/gpu.c). The first module (`stt-gpu.wasm`) supports TinyASR and the GGUF encoder benchmark. The second (`stt-decode.wasm`) also applies [the decoder patch](blood/decoder.patch) to omit the WASM GGUF decoder weights and receive token IDs instead of encoder rows. Rebuild the extension after changing the runtime.
 
 Run the [streaming benchmark](bench/stream.mjs) with a local model, detector, language code and one or more signed 16-bit little-endian mono PCM files sampled at 16 kHz. Compressed and unpacked models are supported.
 
@@ -306,6 +336,7 @@ node bench/stream.mjs cohere-transcribe-2.0-nano-Q4_K_M.gguf silero_vad.onnx.gz 
 node bench/stream.mjs parakeet-tdt-0.6b-v3-Q4_K_M.gguf silero_vad.onnx.gz auto short.raw long.raw
 node bench/stream.mjs canary-180m-flash-Q4_K_M.gguf silero_vad.onnx.gz en short.raw long.raw
 node bench/stream.mjs canary-1b-v2-Q4_K_M.gguf silero_vad.onnx.gz en short.raw long.raw
+node bench/stream.mjs --pauses Qwen3-ASR-0.6B-Q4_K.gguf silero_vad.onnx.gz en short.raw long.raw
 ```
 
 The benchmark uses the same feature probe as the browser and prints the selected runtime. Filenames do not affect selection. `--portable` forces the original WASM build and can be combined with `--pauses`. `--pauses` disables live drafts for any GGUF model to measure the original behavior with identical weights. `previewUpdates` counts distinct consecutive nonempty previews before the final call. `audioMsToFirstPreview` measures how much audio the engine consumed before emitting text. `finishCallMs` times only the final decoder call. `estimatedFirstPreviewMs` and `estimatedStopToTextMs` simulate a serial worker fed at playback speed using each measured frame cost. They exclude browser scheduling and UI work. `linearMemoryMiB` reports the size of WASM linear memory.
@@ -315,7 +346,7 @@ The benchmark uses the same feature probe as the browser and prints the selected
 The web demo runs as a static site with no backend, API key or build step.
 
 - **Web** — The practice form, microphone controls, model management and transcript preview exercise the same field operations. A normal page can control its own form. Support for unrelated websites belongs in the extension.
-- **Speech** — An AudioWorklet supplies 16 kHz mono samples. A dedicated worker runs the selected model through [blood-stt](https://github.com/forktheseguys/blood-stt) compiled to WebAssembly. This keeps the interface responsive without requiring cross-origin isolation. The catalog maps each engine and language to a verified model download.
+- **Speech** — An AudioWorklet supplies 16 kHz mono samples. A dedicated worker runs the selected model using [blood-stt](https://github.com/forktheseguys/blood-stt) or the [Qwen runtime](docs/engine/qwen.js). This keeps the interface responsive without requiring cross-origin isolation. The catalog maps each engine and language to a verified model download.
 - **Field handling** — Keep command parsing, selection, date and number conversion, and undo independent of the recognizer. Apply only final text to the chosen control. Preserve the selection and dispatch input and change events. Leave ambiguous values for correction. Never dictate into passwords or submit a form automatically.
 - **Native runtime (planned)** — Use [blood-stt](https://github.com/forktheseguys/blood-stt) as the single native provider for TinyASR, Cohere Transcribe, Parakeet, Whisper and Canary. It already speaks a common process protocol.
 
@@ -328,6 +359,6 @@ The web demo runs as a static site with no backend, API key or build step.
 
 ## Development
 
-Run `npm test` for the unit tests. Set `TELL_TEST_DOT=1` with wasm32 Clang and a relaxed SIMD runtime to compare Q4 and Q8 products against scalar arithmetic. Set `TELL_TEST_PACKS` to the directory containing `en-ru-uk.tzf.gz` and `silero_vad.onnx.gz` to include the real TinyASR session test. Also set `TELL_TEST_GGUF` to a directory containing the five GGUF files named in the catalog to check their digests, initialization, cancellation and reuse. Set `TELL_TEST_SPEECH` to a 16 kHz mono signed 16-bit little-endian PCM file with at least six seconds of continuous English speech to check live previews, cancellation and agreement with pause-only decoding for all five GGUF models. With the English pack and relaxed SIMD available, this also compares TinyASR drafts and final text on both builds using the same simulated clock. For browser testing, verify model download, cached startup, live preview, cancellation, correction and undo. Check the page under a non-root URL as well as on localhost.
+Run `npm test` for the unit tests. Set `TELL_TEST_DOT=1` with wasm32 Clang and a relaxed SIMD runtime to compare Q4 and Q8 products against scalar arithmetic. Set `TELL_TEST_PACKS` to the directory containing `en-ru-uk.tzf.gz` and `silero_vad.onnx.gz` to include the real TinyASR session test. Also set `TELL_TEST_GGUF` to a directory containing the six GGUF files named in the catalog to check their digests, initialization, cancellation and reuse. Set `TELL_TEST_SPEECH` to a 16 kHz mono signed 16-bit little-endian PCM file with at least six seconds of continuous English speech to check live previews, cancellation and agreement with pause-only decoding for all six GGUF models. With the English pack and relaxed SIMD available, this also compares TinyASR drafts and final text on both builds using the same simulated clock. For browser testing, verify model download, cached startup, live preview, cancellation, correction and undo. Check the page under a non-root URL as well as on localhost.
 
 See [audio and model attribution](docs/vendor/NOTICE.txt), the [blood-stt license](docs/vendor/blood-stt/LICENSE), [attribution](docs/vendor/blood-stt/NOTICE), [third-party sources](docs/vendor/blood-stt/THIRD-PARTY.md) and [Blood runtime license](docs/vendor/blood-stt/BLOOD-LICENSE).

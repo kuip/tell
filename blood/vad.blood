@@ -1,0 +1,22 @@
+// Expose the same Silero detector to recognizers with their own model runtime.
+namespace web.vad
+
+struct Detector {
+    model: ears.vad.Vad,
+    state: ears.vad.State,
+}
+
+@export("tell_vad_load")
+pub fn load(data: [u8]) -> u64 {
+    let model = try { ears.vad.Vad.from_onnx(data)? } catch { _ => return 0 }
+    std.hot.box_new(Detector { model, state: ears.vad.State.new() })
+}
+
+@export("tell_vad_chunk")
+pub fn chunk(handle: u64, samples: [f32], reset: bool) -> f32 {
+    let detector = std.hot.box_take<Detector>(handle)
+    if reset { detector.state = ears.vad.State.new() }
+    let probability = detector.model.chunk(mut detector.state, samples)
+    std.hot.box_put(handle, move detector)
+    probability
+}

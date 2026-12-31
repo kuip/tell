@@ -23,7 +23,7 @@ export function indexGGUF(buffer,decode=false) {
     if (kind===9) {
       const type=u32(), count=u64()
       if(type===9 || count>10000000) throw Error('Unsupported GGUF metadata')
-      const list=(key==='general.languages' || key?.endsWith('suppress_tokens')) ? [] : null
+      const list=(['qwen3-asr.tokenizer.tokens','qwen3-asr.language_names','general.languages'].includes(key) || key?.endsWith('suppress_tokens')) ? [] : null
       for(let i=0;i<count;i++){
         const item=value(type)
         if(list) list.push(item)
@@ -43,20 +43,27 @@ export function indexGGUF(buffer,decode=false) {
     cfg[key]=value(u32(),key)
   }
   const arch=cfg['general.architecture']
+  const qwen=arch==='qwen3-asr'
   const field=key=>cfg['stt.'+arch+'.encoder.'+key]
-  const d=field('d_model'), layers=field('n_layers'), heads=field('n_heads')
+  const d=qwen?cfg['qwen3-asr.encoder.d_model']:field('d_model')
+  const layers=qwen?cfg['qwen3-asr.encoder.num_layers']:field('n_layers')
+  const heads=qwen?cfg['qwen3-asr.encoder.num_heads']:field('n_heads')
   const whisper=arch==='whisper', rotary=arch==='cohere_v2'
-  const bins=cfg['stt.frontend.num_mels']
+  const bins=cfg[qwen?'qwen3-asr.frontend.n_mels':'stt.frontend.num_mels']
   const supported=['whisper/512/6','canary/512/17','canary/1024/32','cohere_v2/768/24','parakeet/1024/24']
-  if(!supported.includes([arch,d,layers].join('/')) || heads!==8 || bins!==(whisper?80:128) ||
+  if(qwen){
+    if(!decode || d!==896 || layers!==18 || heads!==14 || bins!==128 ||
+       cfg['qwen3-asr.decoder.num_hidden_layers']!==28 || cfg['qwen3-asr.decoder.vocab_size']!==151936 ||
+       cfg['qwen3-asr.tokenizer.tokens']?.length!==151705) throw Error('Unsupported Qwen3-ASR model')
+  }else if(!supported.includes([arch,d,layers].join('/')) || heads!==8 || bins!==(whisper?80:128) ||
      (!whisper && (field('subsampling_channels')!==256 || field('conv_kernel')!==9 ||
       field('subsampling_factor')!==8 || field('xscaling')))) throw Error('Unsupported GGUF encoder')
   // One binding per layer works even at the WebGPU minimum binding limit.
   const groups=Array.from({length:layers+1},()=>({size:0,items:[]}))
   const decoderGroup=groups.length
   if(decode){
-    const n=arch==='parakeet'?0:cfg['stt.'+arch+'.decoder.n_layers']
-    if(![0,4,6,8].includes(n)) throw Error('Unsupported decoder depth')
+    const n=qwen?28:arch==='parakeet'?0:cfg['stt.'+arch+'.decoder.n_layers']
+    if(!qwen && ![0,4,6,8].includes(n)) throw Error('Unsupported decoder depth')
     for(let i=0;i<=n;i++) groups.push({size:0,items:[]})
   }
   const tensors=new Map()
@@ -65,9 +72,9 @@ export function indexGGUF(buffer,decode=false) {
     if(rank>4) throw Error('Unsupported tensor rank')
     const dims=Array.from({length:rank},u64)
     const kind=u32(), offset=u64()
-    const encoder=name.startsWith('enc.') && !name.startsWith('enc.proj.')
+    const encoder=qwen?!name.startsWith('dec.'):name.startsWith('enc.') && !name.startsWith('enc.proj.')
     if(!encoder && !(decode && /^(dec|pred|joint|enc\.proj|enc_dec_proj)\./.test(name))) continue
-    const layer=name.match(/^(?:enc|dec)\.(?:blocks|layer)\.(\d+)\./)
+    const layer=name.match(/^(?:enc|dec)\.(?:blocks|layer|blk)\.(\d+)\./)
     const group=(encoder?0:decoderGroup)+(layer?Number(layer[1])+1:0)
     const length=dims.reduce((a,b)=>a*b,1)
     const fmt=formats.get(kind)
@@ -84,7 +91,7 @@ export function indexGGUF(buffer,decode=false) {
     t.offset+=base
     if(t.offset+t.size>buffer.byteLength) throw Error('Truncated tensor '+t.name)
   }
-  return {arch,d,layers,heads,bins,whisper,rotary,groups,tensors,cfg,decoderGroup}
+  return {arch,qwen,d,layers,heads,bins,whisper,rotary,groups,tensors,cfg,decoderGroup}
 }
 
 // Attention projections share an input. Each dispatch plane gets its

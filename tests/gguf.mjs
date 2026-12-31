@@ -35,7 +35,7 @@ function verified(folder, pack) {
   return data
 }
 
-for (const pack of ggufPacks) {
+for (const pack of ggufPacks.filter(pack=>pack.engine!=='qwen')) {
   test(pack.title+' reuses the parsed model after cancel and finish', {skip:!dir}, async () => {
     const x = await runtime(selected)
     const vad = gunzipSync(verified(packs || dir,detector))
@@ -54,7 +54,7 @@ for (const pack of ggufPacks) {
 }
 
 const speech = process.env.TELL_TEST_SPEECH
-for (const pack of ggufPacks) {
+for (const pack of ggufPacks.filter(pack=>pack.engine!=='qwen')) {
   test(pack.title+' previews during speech, discards canceled audio and preserves final decoding',
   {skip:!dir || !speech}, async () => {
     const vad = gunzipSync(verified(packs || dir,detector))

@@ -1,0 +1,127 @@
+model,clip,reference,WASM,WebGPU,WASM word errors,WebGPU word errors
+TinyASR,p00.raw,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,0,0
+TinyASR,p01.raw,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,0,0
+TinyASR,p02.raw,My name is Julia Bennett and I live in Bristol.,My name is Julia Bennett and I live in Bristol.,My name is Julia Bennett and I live in Bristol.,0,0
+TinyASR,p03.raw,Can you send the receipt to my work address?,Can you send the receipt to my work address?,Can you send the receipt to my work address?,0,0
+TinyASR,p04.raw,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,0,0
+TinyASR,p05.raw,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,0,0
+TinyASR,p06.raw,The delivery entrance is opposite the public library.,The delivery entrances opposite the public library.,The delivery entrances opposite the public library.,2,2
+TinyASR,p07.raw,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,0,0
+TinyASR,p08.raw,Please leave the small blue suitcase by the door.,Please leave the small blue suitcase by the door.,Please leave the small blue suitcase by the door.,0,0
+TinyASR,p09.raw,Could you check whether my payment went through twice?,Could you check whether my payment went through twice?,Could you check whether my payment went through twice?,0,0
+TinyASR,p10.raw,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,0,0
+TinyASR,p11.raw,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,0,0
+TinyASR,christian.raw,Christian,Christian.,Christian.,0,0
+TinyASR,two.raw,two,,,1,1
+TinyASR,today.raw,today,,,1,1
+TinyASR,now.raw,now,Now...,Now...,0,0
+TinyASR,link-three.raw,go to link three,Go to link 3.,Go to link 3.,0,0
+TinyASR,press-two.raw,press button two,Press button too...,Press button too...,1,1
+Whisper Base,p00.raw,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,0,0
+Whisper Base,p01.raw,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,0,0
+Whisper Base,p02.raw,My name is Julia Bennett and I live in Bristol.,My name is Julia Bennett and I live in Bristol.,My name is Julia Bennett and I live in Bristol.,0,0
+Whisper Base,p03.raw,Can you send the receipt to my work address?,Can you send the receipt to my work address?,Can you send the receipt to my work address?,0,0
+Whisper Base,p04.raw,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,0,0
+Whisper Base,p05.raw,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,0,0
+Whisper Base,p06.raw,The delivery entrance is opposite the public library.,The delivery entrance is opposite the public library.,The delivery entrance is opposite the public library.,0,0
+Whisper Base,p07.raw,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,0,0
+Whisper Base,p08.raw,Please leave the small blue suitcase by the door.,Please leave the small blue suit case by the door.,Please leave the small blue suit case by the door.,2,2
+Whisper Base,p09.raw,Could you check whether my payment went through twice?,Could you check where the my payment went through twice?,Could you check where the my payment went through twice?,2,2
+Whisper Base,p10.raw,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,0,0
+Whisper Base,p11.raw,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,0,0
+Whisper Base,christian.raw,Christian,Christian Christian,Christian Christian,1,1
+Whisper Base,two.raw,two,2,2,0,0
+Whisper Base,today.raw,today,Today,Today,0,0
+Whisper Base,now.raw,now,Now,Now,0,0
+Whisper Base,link-three.raw,go to link three,Go to link 3,Go to link 3,0,0
+Whisper Base,press-two.raw,press button two,Press button 2.,Press button 2,0,0
+Canary Flash,p00.raw,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,0,0
+Canary Flash,p01.raw,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,0,0
+Canary Flash,p02.raw,My name is Julia Bennett and I live in Bristol.,My name is Julia Bennett and I live in Bristol.,My name is Julia Bennett and I live in Bristol.,0,0
+Canary Flash,p03.raw,Can you send the receipt to my work address?,Can you send the receipt to my work address?,Can you send the receipt to my work address?,0,0
+Canary Flash,p04.raw,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,0,0
+Canary Flash,p05.raw,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,0,0
+Canary Flash,p06.raw,The delivery entrance is opposite the public library.,The delivery entrance is opposite the public library.,The delivery entrance is opposite the public library.,0,0
+Canary Flash,p07.raw,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,0,0
+Canary Flash,p08.raw,Please leave the small blue suitcase by the door.,Please leave the small blue suitcase by the door.,Please leave the small blue suitcase by the door.,0,0
+Canary Flash,p09.raw,Could you check whether my payment went through twice?,Could you check whether my payment went through twice?,Could you check whether my payment went through twice?,0,0
+Canary Flash,p10.raw,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,0,0
+Canary Flash,p11.raw,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,0,0
+Canary Flash,christian.raw,Christian,,,1,1
+Canary Flash,two.raw,two,Two.,Two.,0,0
+Canary Flash,today.raw,today,Today.,Today.,0,0
+Canary Flash,now.raw,now,Now.,Now.,0,0
+Canary Flash,link-three.raw,go to link three,Go to link three.,Go to link three.,0,0
+Canary Flash,press-two.raw,press button two,Press button too.,Press button too.,1,1
+Cohere Nano,p00.raw,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,0,0
+Cohere Nano,p01.raw,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,0,0
+Cohere Nano,p02.raw,My name is Julia Bennett and I live in Bristol.,My name is Julia Bennett and I live in Bristol.,My name is Julia Bennett and I live in Bristol.,0,0
+Cohere Nano,p03.raw,Can you send the receipt to my work address?,Can you send the receipt to my work address?,Can you send the receipt to my work address?,0,0
+Cohere Nano,p04.raw,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,0,0
+Cohere Nano,p05.raw,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,0,0
+Cohere Nano,p06.raw,The delivery entrance is opposite the public library.,The delivery entrance is opposite the public library.,The delivery entrance is opposite the public library.,0,0
+Cohere Nano,p07.raw,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,0,0
+Cohere Nano,p08.raw,Please leave the small blue suitcase by the door.,Please leave the small blue suitcase by the door.,Please leave the small blue suitcase by the door.,0,0
+Cohere Nano,p09.raw,Could you check whether my payment went through twice?,Could you check whether my payment went through twice?,Could you check whether my payment went through twice?,0,0
+Cohere Nano,p10.raw,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,0,0
+Cohere Nano,p11.raw,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,0,0
+Cohere Nano,christian.raw,Christian,Christian.,Christian.,0,0
+Cohere Nano,two.raw,two,two.,two.,0,0
+Cohere Nano,today.raw,today,Today.,Today.,0,0
+Cohere Nano,now.raw,now,Now.,Now.,0,0
+Cohere Nano,link-three.raw,go to link three,Go to link 3.,Go to link 3.,0,0
+Cohere Nano,press-two.raw,press button two,Press button 2.,Press button 2.,0,0
+Parakeet v3,p00.raw,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,0,0
+Parakeet v3,p01.raw,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,0,0
+Parakeet v3,p02.raw,My name is Julia Bennett and I live in Bristol.,My name is Julia Bennett and I live in Bristol.,My name is Julia Bennett and I live in Bristol.,0,0
+Parakeet v3,p03.raw,Can you send the receipt to my work address?,Can you send the receipt to my work address?,Can you send the receipt to my work address?,0,0
+Parakeet v3,p04.raw,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,0,0
+Parakeet v3,p05.raw,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,0,0
+Parakeet v3,p06.raw,The delivery entrance is opposite the public library.,The delivery entrance is opposite the public library.,The delivery entrance is opposite the public library.,0,0
+Parakeet v3,p07.raw,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,0,0
+Parakeet v3,p08.raw,Please leave the small blue suitcase by the door.,Please leave the small blue suitcase by the door.,Please leave the small blue suitcase by the door.,0,0
+Parakeet v3,p09.raw,Could you check whether my payment went through twice?,Could you check whether my payment went through twice?,Could you check whether my payment went through twice?,0,0
+Parakeet v3,p10.raw,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,0,0
+Parakeet v3,p11.raw,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,0,0
+Parakeet v3,christian.raw,Christian,Christian,Christian,0,0
+Parakeet v3,two.raw,two,Two,Two,0,0
+Parakeet v3,today.raw,today,Today.,Today.,0,0
+Parakeet v3,now.raw,now,"Now,","Now,",0,0
+Parakeet v3,link-three.raw,go to link three,Go to link 3.,Go to link 3.,0,0
+Parakeet v3,press-two.raw,press button two,Press button 2.,Press button 2.,0,0
+Qwen3-ASR 0.6B,p00.raw,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,0,0
+Qwen3-ASR 0.6B,p01.raw,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,0,0
+Qwen3-ASR 0.6B,p02.raw,My name is Julia Bennett and I live in Bristol.,"My name is Julia Bennett, and I live in Bristol.","My name is Julia Bennett, and I live in Bristol.",0,0
+Qwen3-ASR 0.6B,p03.raw,Can you send the receipt to my work address?,Can you send the receipt to my work address?,Can you send the receipt to my work address?,0,0
+Qwen3-ASR 0.6B,p04.raw,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,0,0
+Qwen3-ASR 0.6B,p05.raw,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,0,0
+Qwen3-ASR 0.6B,p06.raw,The delivery entrance is opposite the public library.,The delivery entrance is opposite the public library.,The delivery entrance is opposite the public library.,0,0
+Qwen3-ASR 0.6B,p07.raw,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,0,0
+Qwen3-ASR 0.6B,p08.raw,Please leave the small blue suitcase by the door.,Please leave the small blue suitcase by the door.,Please leave the small blue suitcase by the door.,0,0
+Qwen3-ASR 0.6B,p09.raw,Could you check whether my payment went through twice?,Could you check whether my payment went through twice?,Could you check whether my payment went through twice?,0,0
+Qwen3-ASR 0.6B,p10.raw,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,0,0
+Qwen3-ASR 0.6B,p11.raw,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,0,0
+Qwen3-ASR 0.6B,christian.raw,Christian,Christian.,Christian.,0,0
+Qwen3-ASR 0.6B,two.raw,two,Two.,Two.,0,0
+Qwen3-ASR 0.6B,today.raw,today,Today.,Today.,0,0
+Qwen3-ASR 0.6B,now.raw,now,Now.,Now.,0,0
+Qwen3-ASR 0.6B,link-three.raw,go to link three,Go to Link Three.,Go to Link Three.,0,0
+Qwen3-ASR 0.6B,press-two.raw,press button two,Press button two.,Press button two.,0,0
+Canary 1B v2,p00.raw,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,Please change my booking from Thursday to Friday.,0,0
+Canary 1B v2,p01.raw,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,The last train leaves from the platform near the river.,0,0
+Canary 1B v2,p02.raw,My name is Julia Bennett and I live in Bristol.,My name is Julia Bennett and I live in Bristol.,My name is Julia Bennett and I live in Bristol.,0,0
+Canary 1B v2,p03.raw,Can you send the receipt to my work address?,Can you send the receipt to my work address?,Can you send the receipt to my work address?,0,0
+Canary 1B v2,p04.raw,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,Please reserve a quiet room overlooking the garden.,0,0
+Canary 1B v2,p05.raw,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,I need wheelchair assistance at the airport in Singapore.,0,0
+Canary 1B v2,p06.raw,The delivery entrance is opposite the public library.,The delivery entrance is opposite the public library.,The delivery entrance is opposite the public library.,0,0
+Canary 1B v2,p07.raw,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,Do not cancel my return flight to Madrid.,0,0
+Canary 1B v2,p08.raw,Please leave the small blue suitcase by the door.,Please leave the small blue suitcase by the door.,Please leave the small blue suitcase by the door.,0,0
+Canary 1B v2,p09.raw,Could you check whether my payment went through twice?,Could you check whether my payment went through twice?,Could you check whether my payment went through twice?,0,0
+Canary 1B v2,p10.raw,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,The nearest station is just beyond the bridge.,0,0
+Canary 1B v2,p11.raw,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,Let me know when the replacement arrives in Edinburgh.,0,0
+Canary 1B v2,christian.raw,Christian,Christian,Christian,0,0
+Canary 1B v2,two.raw,two,two,two,0,0
+Canary 1B v2,today.raw,today,Today.,Today.,0,0
+Canary 1B v2,now.raw,now,Now.,Now.,0,0
+Canary 1B v2,link-three.raw,go to link three,Go to link 3.,Go to link 3.,0,0
+Canary 1B v2,press-two.raw,press button two,Press button 2.,Press button 2.,0,0

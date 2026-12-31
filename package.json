@@ -6,6 +6,7 @@
     "build:extension": "node extension/build.mjs",
     "package:extension": "npm run build:extension && cd build && zip -qr -FS tell-chrome.zip tell-chrome && cp tell-chrome.zip ../docs/",
     "test:extension": "node extension/test.mjs",
+    "test:sharing": "node extension/test-sharing.mjs",
     "test:commands": "node extension/test-commands.mjs",
     "test": "node --test tests/*.mjs",
     "start": "python3 -m http.server 4173 --bind 127.0.0.1 --directory docs"

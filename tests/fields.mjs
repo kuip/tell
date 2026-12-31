@@ -144,7 +144,7 @@ test('language packs are shared and verifiable', () => {
   }
 })
 test('multilingual model choices use a single pinned file per engine', () => {
-  assert.equal(ggufPacks.length,5)
+  assert.equal(ggufPacks.length,6)
   for (const pack of ggufPacks) {
     assert.equal(packFor(pack.engine === 'parakeet' ? 'auto' : 'en',pack.engine),pack)
     assert.equal(packFor('xx',pack.engine),undefined)
@@ -153,7 +153,7 @@ test('multilingual model choices use a single pinned file per engine', () => {
   assert.equal(packFor('ro','canary'),undefined)
   assert.equal(packFor('ro','canary-v2').engine,'canary-v2')
   assert.equal(packFor('ja','cohere'),packFor('en','cohere'))
-  assert.equal(packFor('en','parakeet'),undefined)
+  assert.equal(packFor('en','parakeet'),packFor('auto','parakeet'))
   assert.equal(packFor('en','unknown'),undefined)
 })
 test('the portable runtime exposes both TinyASR and GGUF worker APIs', () => {

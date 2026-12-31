@@ -4,9 +4,13 @@ import {fileURLToPath} from 'node:url'
 import {dock} from './test-dock.mjs'
 const {chromium}=await import(process.env.TELL_PLAYWRIGHT || 'playwright')
 const dir=process.env.TELL_EXTENSION_DIR || fileURLToPath(new URL('.',import.meta.url))
+// Optional recordings of “go to link three” or “press button two”.
+const commandAudio=process.env.TELL_LINK_WAV || process.env.TELL_BUTTON_WAV
 const context=await chromium.launchPersistentContext('',{
   channel:'chromium',headless:true,viewport:null,
-  args:['--window-size=1200,940','--disable-extensions-except='+dir,'--load-extension='+dir,'--use-fake-device-for-media-stream']
+  // The initial selection can begin fetching before the dock is attached.
+  args:['--host-resolver-rules=MAP huggingface.co ~NOTFOUND','--window-size=1200,940','--disable-extensions-except='+dir,'--load-extension='+dir,'--use-fake-device-for-media-stream',
+    ...(commandAudio?['--use-file-for-fake-audio-capture='+commandAudio]:[])]
 })
 try {
   const page=context.pages()[0]
@@ -35,12 +39,26 @@ try {
       document.addEventListener('click',e=>{if(e.target.matches('button,input[type=reset]')) presses.push(e.target.getAttribute('aria-label')||e.target.innerText||e.target.type)})
     </script>`}))
   await page.goto('https://commands.example/')
+  const shown=()=>!!document.querySelector('html > div')
+  assert.equal(await page.evaluate(shown),false)
   if (process.env.TELL_BADGE_IMAGE) {
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
     await page.screenshot({path:process.env.TELL_BADGE_IMAGE+'.closed.png'})
   }
   await page.locator('#name').press('Alt+v')
+  const first=await dock(page,worker.url(),()=>{})
+  await page.waitForFunction(shown)
+  await first.close()
+  await page.waitForFunction(()=>!document.querySelector('html > div'))
+  await page.evaluate(()=>document.body.insertAdjacentHTML('beforeend','<button hidden>Extra</button>'))
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+  assert.equal(await page.evaluate(shown),false)
+  await page.locator('#name').press('Alt+v')
   const panel=await dock(page,worker.url(),()=>{})
+  await page.waitForFunction(shown)
+  await panel.engine('blood')
+  await panel.wait(doc=>doc.querySelector('#download').hidden)
+  console.log('Passed closed, open, closed and reopened number visibility without a reload.')
   await panel.evaluate(doc=>{
     const w=doc.defaultView
     w.readings=[]
@@ -49,6 +67,7 @@ try {
       w.readings.push(text)
       w.end=()=>options.onEvent({type:'end'})
     }
+    w.NativeWorker=w.Worker
     w.Worker=class extends w.Worker {
       constructor(...args) {
         super(...args)
@@ -110,6 +129,66 @@ try {
   await other.waitForURL('https://commands.example/page1')
   assert.equal(page.url(),'https://commands.example/page6')
   console.log('Passed field jumps, prompt before listening, invalid targets, named and numbered buttons, duplicate names, links and new tabs.')
+  await other.close()
+  await page.bringToFront()
+  await panel.evaluate(doc=>{doc.defaultView.Worker=doc.defaultView.NativeWorker})
+  await panel.close()
+  await page.waitForFunction(()=>!document.querySelector('html > div'))
+  // Reopen the native panel directly, with no field gesture and no mocked
+  // worker. The model is already cached by the earlier dictation tests.
+  const opener=await context.newPage()
+  await opener.goto(new URL('settings.html',worker.url()).href)
+  await page.bringToFront()
+  const openPanel=async (tab,enabled)=>{
+    await tab.bringToFront()
+    const tabId=await worker.evaluate(async()=>(await chrome.tabs.query({active:true,currentWindow:true}))[0].id)
+    await opener.evaluate(({enabled,tabId})=>{
+      localStorage.setItem('tell-auto-listen',String(enabled))
+      return chrome.sidePanel.open({tabId})
+    },{enabled,tabId})
+    return dock(tab,worker.url(),()=>{},tabId)
+  }
+  await page.goto('https://commands.example/standalone')
+  await page.locator('input:not([type=reset]),label').evaluateAll(nodes=>nodes.forEach(node=>node.remove()))
+  const manual=await openPanel(page,false)
+  assert.ok(await manual.evaluate(doc=>!doc.querySelector('#record').classList.contains('stop')))
+  await manual.close()
+  await page.waitForFunction(()=>!document.querySelector('html > div'))
+  const listeningForCommands=panel=>panel.wait(doc=>doc.querySelector('#field').textContent==='Voice command' &&
+    doc.querySelector('#record').classList.contains('live'))
+  const handsFree=await openPanel(page,true)
+  await listeningForCommands(handsFree)
+  assert.ok(await page.evaluate(()=>document.activeElement===document.body))
+  if (process.env.TELL_LINK_WAV) {
+    await page.waitForURL('https://commands.example/page3',{timeout:10000})
+    await handsFree.wait(doc=>doc.querySelector('#field').textContent==='Select a field')
+  } else if (process.env.TELL_BUTTON_WAV) {
+    await page.waitForFunction(()=>window.presses.length>0,null,{timeout:10000})
+    assert.deepEqual(await presses(),['reset'])
+  } else await handsFree.click('cancel')
+  await opener.bringToFront()
+  await page.waitForFunction(()=>!document.querySelector('html > div'))
+  await page.bringToFront()
+  await page.waitForFunction(shown)
+  assert.ok(await handsFree.evaluate(doc=>!doc.querySelector('#record').classList.contains('stop')))
+  await page.close()
+  const fresh=await context.newPage()
+  await fresh.goto('https://commands.example/fresh')
+  const freshSession=await context.newCDPSession(fresh)
+  await freshSession.send('Browser.setPermission',{permission:{name:'microphone'},setting:'granted',origin:worker.url()})
+  const openedFresh=await openPanel(fresh,true)
+  await listeningForCommands(openedFresh)
+  await fresh.locator('#name').click()
+  await openedFresh.wait(doc=>doc.querySelector('#field').textContent==='Name' && doc.querySelector('#record').classList.contains('live'))
+  await openedFresh.close()
+  await fresh.waitForFunction(()=>!document.querySelector('html > div'))
+  await fresh.mouse.click(5,5)
+  assert.ok(await fresh.evaluate(()=>document.activeElement===document.body))
+  const reopened=await openPanel(fresh,true)
+  await listeningForCommands(reopened)
+  await reopened.click('cancel')
+  assert.equal(await fresh.locator('#name').inputValue(),'Original')
+  console.log('Passed automatic command listening on fresh and reopened panels, manual opt-out and tab switching.')
 } finally {
   await context.close()
 }

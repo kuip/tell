@@ -14,12 +14,13 @@ async function until(check, description) {
   throw Error('Timed out waiting for '+description)
 }
 
-export async function dock(page,extensionUrl,onDownload) {
+export async function dock(page,extensionUrl,onDownload,tabId) {
   const cdp=await page.context().newCDPSession(page)
   const prefix=new URL('dock.html',extensionUrl).href+'?'
   const target=await until(async()=>{
     const {targetInfos}=await cdp.send('Target.getTargets')
-    return targetInfos.find(t=>t.url.startsWith(prefix))
+    return targetInfos.find(t=>t.url.startsWith(prefix) &&
+      (tabId===undefined || new URL(t.url).searchParams.get('tab')===String(tabId)))
   },'Tell side panel')
   const {sessionId}=await cdp.send('Target.attachToTarget',{targetId:target.targetId,flatten:false})
   let seq=0

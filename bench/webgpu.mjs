@@ -51,18 +51,20 @@ async function run(browser,backend){
       const data=readFileSync(files.get(path))
       return route.fulfill({body:data[0]===31 && data[1]===139 ? gunzipSync(data) : data})
     }
-    if(!/^\/(engine|vendor\/blood-stt)\/[\w.-]+$/.test(path)) return route.abort()
+    if(!/^\/(engine|core|vendor\/blood-stt)\/[\w.-]+$/.test(path)) return route.abort()
     return route.fulfill({path:'docs'+path,contentType:path.endsWith('.js')?'text/javascript':'application/octet-stream'})
   })
   await page.goto('http://127.0.0.1:'+server.address().port+'/')
   console.log('Chrome',browser.version(),basename(model),language)
-  await page.evaluate(async ({language,names,runs,backend,pace,live,fault,modelPath})=>{
-    const {bloodFile}=await import('/engine/runtimes.js')
+  await page.evaluate(async ({language,names,runs,compare,backend,pace,live,fault,modelPath})=>{
+    const {bloodFile,hasDot}=await import('/engine/runtimes.js')
     const read=async path=>(await fetch(path)).arrayBuffer()
     const vad=await read('/vad')
     const clips=await Promise.all(names.map(async (_,i)=>Float32Array.from(new Int16Array(await read('/clip'+i)),v=>v/32768)))
     const now=()=>performance.now()
     const model=await read(modelPath)
+    const {ggufPacks}=await import('/engine/catalog.js')
+    const engine=ggufPacks.find(p=>p.size===model.byteLength)?.engine
     const start=now()
     const worker=new Worker('/engine/worker.js',{type:'module'})
     let updates,resolve,reject
@@ -73,15 +75,18 @@ async function run(browser,backend){
       else if(data.type==='partial') { if(data.text) updates.push([now(),data.text]) }
       else resolve(data)
     }
-    worker.postMessage({type:'load',model,vad,backend,live},[model])
+    worker.postMessage({type:'load',engine,model,vad,backend,live},[model])
     const loaded=await next()
     if(!!loaded.gpu!==(backend!=='wasm' && fault!=='setup')) throw Error('Unexpected backend '+JSON.stringify(loaded))
     if(loaded.gpu?.encoder && !!loaded.gpu.decoder!==(backend==='gpu')) throw Error('Unexpected decoder')
-    console.log(loaded.gpu ? (loaded.gpu.decoder?'WebGPU decoder':'WebGPU encoder') : bloodFile(),'load ms',Math.round(now()-start),JSON.stringify(loaded.gpu))
+    console.log(loaded.gpu ? (loaded.gpu.decoder?'WebGPU decoder':'WebGPU encoder') : engine==='qwen'?(hasDot?'qwen-dot.wasm':'qwen.wasm'):bloodFile(),'load ms',Math.round(now()-start),JSON.stringify(loaded.gpu))
     let recording=0, lastPasses=0, lastBatches=0
     for(const [i,clip] of clips.entries()){
+      // In comparison mode the first clip is timed. Score every remaining
+      // transcript once, including empty results on very short clips.
+      const scoring=compare && i>0
       const values=[]
-      for(let r=0;r<=runs;r++){
+      for(let r=0;r<=(scoring ? 0 : runs);r++){
         updates=[]
         worker.postMessage({type:'start',language,recording:++recording})
         const begin=now()
@@ -95,14 +100,15 @@ async function run(browser,backend){
         worker.postMessage({type:'stop'})
         const {text,gpu}=await next()
         const end=now()
-        if(backend!=='wasm' && (fault ? !!gpu : !(gpu?.passes>lastPasses))) throw Error('Unexpected GPU state after recording')
-        if(loaded.gpu?.decoder && !fault && !(gpu?.batches>lastBatches)) throw Error('Decoder did not run')
+        if(backend!=='wasm' && !fault && !gpu) throw Error('Unexpected GPU fallback')
+        if((!scoring || text) && backend!=='wasm' && (fault ? !!gpu : !(gpu?.passes>lastPasses))) throw Error('Unexpected GPU state after recording')
+        if((!scoring || text) && loaded.gpu?.decoder && !fault && !(gpu?.batches>lastBatches)) throw Error('Decoder did not run')
         lastBatches=gpu?.batches??0
         lastPasses=gpu?.passes??0
         const row={elapsed:end-begin,first:updates.length ? updates[0][0]-begin : null,updates:updates.filter(([t])=>t<stop).length,
           stop:end-stop,text}
         if(r && live && pace && !fault && !row.updates) throw Error('No live previews '+JSON.stringify(row))
-        if(!text) throw Error('No recognition '+JSON.stringify(row))
+        if(!text && !scoring) throw Error('No recognition '+JSON.stringify(row))
         if(r) values.push(row)
         else console.log('warmup',names[i],JSON.stringify(row),JSON.stringify(gpu))
       }
@@ -117,6 +123,6 @@ async function run(browser,backend){
       }
     }
     worker.terminate()
-  },{language,fault,modelPath:model.endsWith('.gguf')?key:'/model',names:clips.map(f=>basename(f)),runs:Number(process.env.RUNS??3),
+  },{language,fault,modelPath:model.endsWith('.gguf')?key:'/model',names:clips.map(f=>basename(f)),runs:Number(process.env.RUNS??3),compare:process.env.COMPARE==='1',
     backend,pace:process.env.PACE!=='0',live:process.env.LIVE!=='0'})
 }

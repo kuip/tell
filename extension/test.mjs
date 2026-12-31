@@ -9,7 +9,8 @@ const audio=process.env.TELL_MIC_WAV
 const playback=audio && process.env.TELL_TEST_PACKS
 const context=await chromium.launchPersistentContext('',{
   channel:'chromium',headless:true,viewport:null,
-  args:['--window-size=1200,940','--blink-settings=imagesEnabled=false','--disable-extensions-except='+dir,'--load-extension='+dir,
+  // The initial selection can begin fetching before the dock is attached.
+  args:['--host-resolver-rules=MAP huggingface.co ~NOTFOUND','--window-size=1200,940','--blink-settings=imagesEnabled=false','--disable-extensions-except='+dir,'--load-extension='+dir,
     '--use-fake-device-for-media-stream',...(audio?['--use-file-for-fake-audio-capture='+audio]:[])]
 })
 try {
@@ -95,12 +96,8 @@ try {
     window.events=[]
     for (const type of ['input','change','submit']) document.addEventListener(type,event=>{if (!event.isTrusted || event.type==="submit") window.events.push(event.type)})
   })
-  // The number is the only dictation button. The old microphone area is clear.
-  assert.deepEqual(await field('full').evaluate(e=>{
-    const rect=e.getBoundingClientRect()
-    return [document.elementFromPoint(rect.left-9,rect.top+4).tagName,
-      document.elementFromPoint(rect.right+16,rect.top+18).tagName]
-  }),['DIV','LABEL'])
+  const hasNumbers=()=>!!document.querySelector('html > div')
+  assert.equal(await page.evaluate(hasNumbers),false)
   // Use a fresh permission state and a simulated device. Auto-accepting all
   // media requests would mask Chrome dismissing a side panel's first prompt.
   const cdp=await context.newCDPSession(page)
@@ -108,14 +105,21 @@ try {
     permission:{name:'microphone'},setting,origin:worker.url()
   })
   const setupOpened=context.waitForEvent('page')
-  await clickFieldNumber(field('full'))
+  await field('full').press('Alt+v')
   const setup=await setupOpened
   await setup.waitForURL(new URL('permission.html',worker.url()).href)
   await page.bringToFront()
   const panel=await opening()
   assert.ok(await panel.evaluate(doc=>doc.querySelector('#autoListen').checked))
   if (!playback) await panel.evaluate(doc=>doc.querySelector('#autoListen').click())
-  assert.equal(downloads,0)
+  assert.deepEqual(await panel.evaluate(doc=>[doc.querySelector('#engine').value,doc.querySelector('#language').value]),['parakeet','en'])
+  // Request the TinyASR fixture while permission is still pending.
+  const beforeSelection=downloads
+  await panel.engine('blood')
+  await panel.wait(doc=>doc.querySelector('#progress').hidden)
+  assert.ok(downloads>beforeSelection)
+  const preparedDownloads=downloads
+  if(playback) assert.equal(downloads-beforeSelection,2)
   await setup.bringToFront()
   await permission('denied')
   await setup.reload()
@@ -130,11 +134,17 @@ try {
   if (playback) {
     await panel.wait(doc=>doc.querySelector('#record').classList.contains('live'))
     await panel.click('autoListen')
-    assert.equal(downloads,2)
-  } else assert.equal(downloads,0)
+  }
+  assert.equal(downloads,preparedDownloads,'Listening must reuse the selected download')
   console.log('Passed first-use setup, blocked microphone, retry and return to the selected form.')
 
   await page.waitForFunction(w=>innerWidth<w-200,width)
+  // The number is the only dictation button. The old microphone area is clear.
+  assert.deepEqual(await field('full').evaluate(e=>{
+    const rect=e.getBoundingClientRect()
+    return [document.elementFromPoint(rect.left-9,rect.top+4).tagName,
+      document.elementFromPoint(rect.right+16,rect.top+18).tagName]
+  }),['DIV','LABEL'])
   const layout=await page.evaluate(()=>[innerWidth,document.querySelector('header').offsetWidth,document.body.offsetWidth])
   assert.equal(layout[0],layout[1])
   assert.ok(layout[2]<width-200)
@@ -195,11 +205,16 @@ try {
   assert.deepEqual(await readings(),[namePrompt,'stop'])
   await panel.click('autoRead')
   assert.deepEqual(await readings(),[namePrompt,'stop',namePrompt])
-  assert.equal(await panel.evaluate(doc=>doc.querySelector('#engine').options.length),6)
+  assert.equal(await panel.evaluate(doc=>doc.querySelector('#engine').options.length),7)
   assert.equal(await panel.evaluate(doc=>doc.querySelector('#language').options.length),24)
+  await panel.engine('qwen')
+  assert.equal(await panel.evaluate(doc=>doc.querySelector('#language').options.length),30)
+  assert.equal(await panel.evaluate(doc=>doc.querySelector('#language').value),'en')
   await panel.engine('parakeet')
   assert.ok(await panel.evaluate(doc=>doc.querySelector('#language').disabled))
   await panel.engine('blood')
+  await panel.wait(doc=>doc.querySelector('#progress').hidden)
+  const afterChanges=downloads
   await panel.fill('Discard this')
   await panel.click('clear')
   await panel.wait(doc=>!doc.querySelector('#words').value && doc.querySelector('#insert').disabled)
@@ -369,7 +384,7 @@ try {
       setTimeout(()=>input.style.display='',120)
     },{once:true})
   })
-  await clickFieldNumber(field('quick'))
+  await field('quick').press('Alt+v')
   const quick=await opening()
   await quick.wait(doc=>doc.querySelector('#field').textContent==='Quick search')
   await quick.fill('Test')
@@ -380,8 +395,12 @@ try {
   await quick.close()
   await restored()
   const child=page.frames().find(f=>f.url()==='https://sub.example/')
-  await clickFieldNumber(child.locator('#child'))
+  assert.equal(await page.evaluate(hasNumbers),false)
+  assert.equal(await child.evaluate(hasNumbers),false)
+  await child.locator('#child').press('Alt+v')
   const nestedPanel=await opening()
+  await child.waitForFunction(hasNumbers)
+  await clickFieldNumber(child.locator('#child'))
   await nestedPanel.wait(doc=>doc.querySelector('#field').textContent==='Inside frame')
   await focused(child.locator('#child'))
   await nestedPanel.fill('Subframe')
@@ -399,6 +418,8 @@ try {
   await page.bringToFront()
   await nestedPanel.close()
   await restored()
+  assert.equal(await page.evaluate(hasNumbers),false)
+  assert.equal(await child.evaluate(hasNumbers),false)
   await field('full').click()
   await expectSpeech('Full name. Include your middle name.')
   await page.keyboard.press('Tab')
@@ -428,12 +449,13 @@ try {
   await page.waitForTimeout(200)
   assert.deepEqual(await spoken(),beforeOff)
   console.log('Passed focus reading with the panel open and closed, Tab, Shift+Tab, clicks, frames and saved settings.')
-  assert.equal(downloads,playback?2:0)
+  if (process.env.TELL_TEST_PACKS) assert.equal(downloads,afterChanges)
   assert.ok(!errors.length,errors.join('; '))
   console.log('Passed page resizing, inline graphics, field targeting, sensitive controls, undo, validation, dynamic fields and cross-origin frame tests.')
   await field('full').fill('')
   await field('full').press('Alt+v')
   const frame=await opening()
+  assert.equal(await frame.evaluate(doc=>doc.querySelector("#engine").value),"blood")
   await focused(field('full'))
   if (playback) {
     // Override only explicitly queued transcripts. The microphone,
@@ -592,7 +614,7 @@ try {
     await listening()
     await frame.click('cancel')
     await value('city','')
-    assert.equal(downloads,2)
+    assert.equal(downloads,afterChanges)
     console.log('Passed automatic listening on click and Tab, spoken selection, rejection and hands-free retry.')
     console.log('Passed local dictation, live Clear and Insert text, review, editing, target switching and model reuse.')
     await frame.click('autoListen')

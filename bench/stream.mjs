@@ -1,5 +1,6 @@
 // Compare the exact worker adapters without microphone permissions or network I/O.
 // Input audio is signed little-endian 16-bit mono PCM at 16 kHz.
+import {ggufFor} from '../docs/engine/catalog.js'
 import {basename} from 'node:path'
 import {readFileSync} from 'node:fs'
 import {gunzipSync} from 'node:zlib'
@@ -20,19 +21,26 @@ const now = () => performance.now()
 const median = values => values.toSorted((a,b) => a-b)[Math.floor(values.length / 2)]
 const gguf = pack.model.toString('ascii',0,4) === 'GGUF'
 if (pauses && !gguf) throw Error('--pauses is only available with GGUF models')
-const file = bloodFile(hasDot && !flags.has('--portable'))
+const isQwen = gguf && pack.model.length===ggufFor('qwen').size
+const dot = hasDot && !flags.has('--portable')
+const file = isQwen ? (dot?'qwen-dot':'qwen') : bloodFile(dot)
 console.log('Model',basename(modelPath),pauses ? '(pause-only)' : '')
 console.log('Runtime',file+'.wasm')
-const wasm = await runtime(readFileSync(new URL('../docs/vendor/' + file + '.wasm', import.meta.url)))
+const wasm = isQwen ? null : await runtime(readFileSync(new URL('../docs/vendor/' + file + '.wasm', import.meta.url)))
 let previews, previous
 const start = now()
-const decoder = blood(wasm, pack, text => {
+function partial(text){
   if (text && text !== previous) previews++
   previous = text
-})
+}
+const decoder = isQwen
+  ? await (await import('../docs/engine/qwen.js')).qwen({
+      ...pack,model:pack.model.buffer,backend:'wasm',portable:!dot
+    },partial,path=>readFileSync(new URL('../docs/engine/'+path,import.meta.url)))
+  : blood(wasm,pack,partial)
 console.log('One-time model load (ms)', (now()-start).toFixed(1))
 
-function run(samples) {
+async function run(samples) {
   const begin = now()
   previews = 0
   previous = ''
@@ -42,7 +50,7 @@ function run(samples) {
     const frame = samples.subarray(offset, offset+640)
     const arrived = (offset + frame.length) / 16
     const before = now()
-    decoder.push(frame)
+    await decoder.push(frame)
     // Estimate a serial worker's queue at normal playback speed.
     pending = Math.max(pending,arrived) + (now()-before)
     if (previews && first === undefined) {
@@ -52,9 +60,9 @@ function run(samples) {
   }
   const stop = now()
   const updates = previews
-  const text = decoder.finish()
+  const text = await decoder.finish()
   const end = now()
-  return {ms:end-begin, finishMs:end-stop, updates, first, firstReady, tail:pending-samples.length/16+end-stop, text, heapMiB:wasm.memory.buffer.byteLength/1048576}
+  return {ms:end-begin, finishMs:end-stop, updates, first, firstReady, tail:pending-samples.length/16+end-stop, text, heapMiB:(wasm??decoder).memory.buffer.byteLength/1048576}
 }
 
 for (const path of paths) {
@@ -63,8 +71,9 @@ for (const path of paths) {
   const samples = Float32Array.from(new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength/2), n => n/32768)
   const duration = samples.length/16
   console.log(path, 'audio (ms)', duration)
-  run(samples)
-  const runs = Array.from({length:5}, () => run(samples))
+  await run(samples)
+  const runs = []
+  for(let i=0;i<5;i++) runs.push(await run(samples))
   const ms = median(runs.map(v => v.ms))
   console.log({
     processingMs: +ms.toFixed(1),

@@ -19,3 +19,9 @@ Tell's GGUF graphs and WGSL kernels adapt the Whisper and FastConformer
 encoders, Transformer and TDT decoders and GGML layouts in blood-stt.
 https://github.com/forktheseguys/blood-stt/tree/31197d868e3adea8fa105a90e8cd4e63454e080d
 See blood-stt/NOTICE and blood-stt/LICENSE (Apache License 2.0).
+
+Qwen3-ASR-0.6B weights and tokenizer by Qwen, Apache License 2.0.
+https://huggingface.co/Qwen/Qwen3-ASR-0.6B
+Q4_K conversion by sakasegawa, downloaded separately on demand.
+https://huggingface.co/sakasegawa/Qwen3-ASR-0.6B-GGUF
+See blood-stt/LICENSE for the Apache License 2.0 text.

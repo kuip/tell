@@ -22,7 +22,7 @@ export function recoverable(session, gpu, fallback, partial) {
     try {
       session = await fallback(text => { if (!replaying) partial(text) })
       session.start(language)
-      for (const frame of frames) session.push(frame)
+      for (const frame of frames) await session.push(frame,false)
     } finally {
       replaying = false
       frames = []
@@ -56,6 +56,10 @@ export function recoverable(session, gpu, fallback, partial) {
 }
 
 export async function recognize(data, partial) {
+  if(data.engine==='qwen'){
+    const {qwen}=await import('./qwen.js')
+    return qwen(data,partial)
+  }
   const cpu = () => load(data, partial)
   const header = data.model.byteLength >= 4 && new DataView(data.model).getUint32(0)
   const tiny = header === 0x545a4633, gguf = header === 0x47475546

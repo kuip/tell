@@ -39,8 +39,11 @@
       <button id="record" aria-label="Start listening" disabled><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"/></svg><span></span></button>
     </div>
     <div class="action"><strong id="action">Start listening</strong><button id="cancel" hidden>Cancel</button></div>
-    <p id="status" class="status" role="status">Click a field or press Tab to start.</p>
-    <progress id="progress" hidden max="1" aria-label="Downloading model"></progress>
+    <p id="status" class="status" role="status">Use a voice command or select a field.</p>
+    <div class="model-transfer">
+      <div class="row"><span id="transfer" role="status"></span><button id="download" type="button" hidden>Download model</button></div>
+      <progress hidden max="1" id="progress" aria-label="Preparing speech model"></progress>
+    </div>
     <button id="permission" hidden>Open microphone setup</button>
     <div class="pair config">
       <label>Engine<select id="engine"><option value="blood">TinyASR</option></select></label>
@@ -68,9 +71,10 @@
   <footer class="row"><button id="models">Manage models</button><span>Audio stays here</span></footer>
   <dialog id="manage">
     <div class="row"><h2>Models</h2><button id="done">Done</button></div>
-    <p>Tell downloads the selected model and voice detector from Hugging Face on first use. Large models can use over 1 GB of memory.</p>
+    <p>Tell downloads the selected model and voice detector from Hugging Face when the model is selected. Parakeet v3 is the default and detects speech automatically. Large models can use over 1 GB of memory.</p>
     <div id="files"></div>
-    <button id="remove">Remove saved models</button>
+    <p>The Tell playground also uses these files in this Chrome profile.</p>
+    <button id="remove">Remove shared models</button>
   </dialog>
 </body>
 </html>

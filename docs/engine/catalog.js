@@ -30,7 +30,8 @@ export const packs = [
 export const detector = packs.find(pack => !pack.languages.length)
 
 // GGUF packs contain all of a model's languages in a single download.
-// Parakeet identifies its language internally and accepts no language hint.
+// 'en' selects English form handling in Tell. Parakeet v3 always detects
+// speech automatically. Keep 'auto' for direct engine users.
 const european = 'bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro sk sl es sv ru uk'.split(' ')
 const whisper = ('en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su').split(' ')
 
@@ -65,13 +66,20 @@ export const ggufPacks = [
     file: 'canary-1b-v2-Q4_K_M.gguf', size: 735476448,
     sha256: '49e0a67e219bec95a254c2348460b6350e75a7ac6f93a131e48244b4c7cb53b9'
   },
+  {
+    engine: 'qwen', title: 'Qwen3-ASR 0.6B',
+    languages: 'ar cs da de el en es fa fi fil fr hi hu id it ja ko mk ms nl pl pt ro ru sv th tr vi yue zh'.split(' '),
+    repo: 'sakasegawa/Qwen3-ASR-0.6B-GGUF', revision: 'e6744a19008a6296a361d58868077101e85d210b',
+    file: 'Qwen3-ASR-0.6B-Q4_K.gguf', size: 511168128,
+    sha256: '981c7842de271f53684ff83362c4c9a2d84394d4d7acadabddaa1d3a7b51c0fa'
+  },
 ]
 export const allPacks = [...packs, ...ggufPacks]
 export const ggufFor = engine => ggufPacks.find(pack => pack.engine === engine)
 export function packFor(language, engine = 'blood') {
   if (engine === 'blood') return packs.find(p => p.languages.includes(language))
   const pack = ggufFor(engine)
-  if (engine === 'parakeet' ? language === 'auto' : pack?.languages.includes(language)) return pack
+  if (engine === 'parakeet' ? (language === 'en' || language === 'auto') : pack?.languages.includes(language)) return pack
 }
 export function modelUrl(pack) {
   const path = pack.repo ? pack.file : 'models/' + pack.file

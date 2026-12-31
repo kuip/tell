@@ -22,7 +22,6 @@ h1 {font-size:25px;margin:3px 0 0;line-height:1.25;overflow-wrap:anywhere;letter
 #record svg {height:33px;width:33px}
 .action {font-size:17px}
 .status {margin:5px 0 17px;min-height:19px}
-progress {display:block;width:80%;margin:-9px auto 15px}
 #permission {display:flex;margin:-8px auto 14px}
 .config {grid-template-columns:1.1fr 1fr;gap:10px;padding-top:17px}
 .config label::after {right:12px;bottom:18px}

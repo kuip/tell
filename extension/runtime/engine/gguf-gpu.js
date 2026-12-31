@@ -3,17 +3,17 @@
 import {decoderGraph,collect} from './decoder.js'
 import {indexGGUF,encoderGraph} from './gguf.js'
 
-export async function createGPU(buffer,decode=true) {
+export async function createGPU(buffer,decode=true,qwen) {
   const adapter=await navigator.gpu.requestAdapter()
   if(!adapter || adapter.info?.isFallbackAdapter) throw Error('No hardware WebGPU adapter')
-  const model=indexGGUF(buffer,decode)
+  const model=qwen?.model??indexGGUF(buffer,decode)
   const subgroup=decode && adapter.features.has('subgroups') && adapter.info?.subgroupMinSize>=32
   const device=await adapter.requestDevice({requiredFeatures:subgroup?['subgroups']:[]})
-  try { return await setup(device,adapter.info,model,buffer,decode) }
+  try { return await setup(device,adapter.info,model,buffer,decode,qwen) }
   catch(error) { device.destroy(); throw error }
 }
 
-async function setup(device,info,model,buffer,decode) {
+async function setup(device,info,model,buffer,decode,qwen) {
   let failure
   device.lost.then(reason=>{failure=Error(reason.message || 'Device lost')})
   device.addEventListener('uncapturederror',e=>{failure=e.error})
@@ -31,6 +31,11 @@ async function setup(device,info,model,buffer,decode) {
   if(decode){
     const extra=await fetch(new URL('./decoder.wgsl',import.meta.url))
     if(!extra.ok) throw Error('Missing decoder shaders')
+    code+='\n'+await extra.text()
+  }
+  if(qwen){
+    const extra=await fetch(new URL('./qwen.wgsl',import.meta.url))
+    if(!extra.ok) throw Error('Missing Qwen shaders')
     code+='\n'+await extra.text()
   }
   if(decode){
@@ -51,9 +56,9 @@ async function setup(device,info,model,buffer,decode) {
   }))})
   const pipelineLayout=device.createPipelineLayout({bindGroupLayouts:[layout]})
   const names=new Set()
-  encoderGraph(model,80,(_,name)=>names.add(name))
+  if(!qwen) encoderGraph(model,80,(_,name)=>names.add(name))
   if(decode){
-    const g=decoderGraph(model,10,model.arch==='parakeet'?[]:[1])
+    const g=qwen?.example??decoderGraph(model,10,model.arch==='parakeet'?[]:[1])
     for(const [,name] of [...g.init,...g.step,...g.head,...g.advance]) names.add(name)
   }
   const pipes=new Map()
@@ -85,21 +90,22 @@ async function setup(device,info,model,buffer,decode) {
     stats.subgroups=device.features.has('subgroups')
   }
   let scratch,groups
-  async function run(input,ids,rows,result) {
+  async function run(input,ids,rows,result,prepared) {
     if(failure) throw failure
     const frames=input.length/model.bins
     if(!Number.isInteger(frames) || !frames || (!decode && ids.length)) throw Error('Invalid GGUF features')
     let offset=0
     function job([group,name,n,m,args,z=1]){
       const pos=offset
+      params.fill(0,pos,pos+16)
       params.set(args,pos)
       offset+=64
       if(n>65535 && m===1){m=Math.ceil(n/65535); n=65535}
       return [group,pipes.get(name),n,m,pos*4,z]
     }
     const jobs=[]
-    const enc=encoderGraph(model,frames,(...args)=>jobs.push(job(args)))
-    const graph=decode?decoderGraph(model,enc.output/model.d,ids):null
+    const enc=prepared?{peak:0}:encoderGraph(model,frames,(...args)=>jobs.push(job(args)))
+    const graph=prepared??(decode?decoderGraph(model,enc.output/model.d,ids):null)
     const peak=Math.max(enc.peak,graph?.peak??0)
     const bytes=(graph?graph.words:enc.output)*4
     if((graph ? rows.length || result.length!==2+graph.limit*(graph.tdt?2:1) : rows.length!==enc.output)
@@ -134,7 +140,7 @@ async function setup(device,info,model,buffer,decode) {
     // Reuse the step uniforms across tokens, and only map the small
     // sequence buffer between batches. EOS is checked on the device.
     let finished=false
-    const batch=graph?.tdt?16:6
+    const batch=qwen?3:graph?.tdt?16:6
     for(let i=0;i<(graph?.limit??1) && !finished;i+=batch){
       if(i) begin()
       const encoder=device.createCommandEncoder()
@@ -150,7 +156,7 @@ async function setup(device,info,model,buffer,decode) {
       if(!i) dispatch(jobs)
       if(graph){
         for(let j=0;j<batch && i+j<graph.limit;j++){
-          dispatch(step)
+          if(!qwen || i+j>0) dispatch(step)
           dispatch(head)
         }
       }
@@ -176,5 +182,11 @@ async function setup(device,info,model,buffer,decode) {
     if(!finished) throw Error('Decoder exceeded step limit')
     stats.passes++
   }
-  return {run,stats,destroy:()=>device.destroy()}
+  // The Blood bridge also passes a language index as a fifth argument.
+  // Only Qwen supplies its own prefilled graph.
+  return {
+    run:qwen ? (input,graph,result)=>run(input,[],[],result,graph)
+             : (input,ids,rows,result)=>run(input,ids,rows,result),
+    stats,destroy:()=>device.destroy()
+  }
 }

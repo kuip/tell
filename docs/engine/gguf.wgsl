@@ -184,7 +184,7 @@ fn norm(@builtin(workgroup_id) row:vec3u,@builtin(local_invocation_index) l:u32)
   let mean=select(reduce(sum,l,false)/f32(p.c),0.,rms);
   sum=0.;
   for(var j=l;j<p.c;j+=64){let v=x[p.a+off+j]-mean;sum+=v*v;}
-  let scale=inverseSqrt(reduce(sum,l,false)/f32(p.c)+select(1e-5,2.44140625e-10,rms));
+  let scale=inverseSqrt(reduce(sum,l,false)/f32(p.c)+select(1e-5,select(2.44140625e-10,1e-6,p.f==1),rms));
   for(var j=l;j<p.c;j+=64){
     var v=(x[p.a+off+j]-mean)*scale*f(p.d+j);
     if(!rms){v+=f(p.e+j);}

@@ -9,11 +9,15 @@ fn skip_prediction()->bool {return seq[0]!=0 && seq[6]==8192;}
 // of 128. Keep the original K-quant or Q8 blocks in device memory.
 @compute @workgroup_size(32)
 fn mv(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32){
-  let row=group.x;
-  let weight=select(p.b,select(p.k,p.m,group.y==2),group.y!=0);
-  let bias=select(p.e,select(p.l,p.n,group.y==2),group.y!=0);
-  let dst=p.c+select(0u,p.i+select(0u,p.j,group.y==2),group.y!=0);
-  let activeRow=(group.y==0 || row<p.j) && seq[1]==0 && (p.h==0 || !skip_prediction());
+  // Qwen's tied output matrix exceeds the single-axis dispatch limit.
+  let split=p.o>65535;
+  let row=group.x+select(0u,group.y*65535,split);
+  if(split && row>=p.o){return;}
+  let plane=select(group.y,0u,split);
+  let weight=select(p.b,select(p.k,p.m,plane==2),plane!=0);
+  let bias=select(p.e,select(p.l,p.n,plane==2),plane!=0);
+  let dst=p.c+select(0u,p.i+select(0u,p.j,plane==2),plane!=0);
+  let activeRow=(plane==0 || row<p.j) && seq[1]==0 && (p.h==0 || !skip_prediction());
   var v=vec4f(0.);
   if(activeRow){
     if(format==12 || format==13){
@@ -228,7 +232,7 @@ fn choose(@builtin(local_invocation_index) l:u32){
       seq[6]=id;
       if(seq[4]>=p.h){seq[1]=1;}
     }else if(language){seq[9]=id;}
-    else if(id==p.c){seq[1]=1;return;}
+    else if(id==p.c || (p.c==151645 && id==151643)){seq[1]=1;return;}
     else{seq[8+seq[3]+count]=id; seq[2]++;}
     if(seq[2]>=p.d){seq[1]=1;return;}
     seq[0]++;

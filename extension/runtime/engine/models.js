@@ -32,16 +32,43 @@ async function discard(cache, urls) {
   if (cache) await Promise.allSettled(urls.map(url => cache.delete(url)))
 }
 
-async function read(pack, signal, progress) {
+// A previously standalone page can supply a local file when the extension
+// hasn't saved this pack yet. Blobs pass between frames without JSON encoding.
+export async function savedBlob(pack) {
+  try {
+    const parts = await lookup(await caches.open(cacheName), keys(pack))
+    if (parts) return new Blob(await Promise.all(parts.map(part => part.blob())))
+  } catch { /* No readable local copy. */ }
+}
+
+export async function verified(pack, bytes) {
+  if (bytes.byteLength !== pack.size) return false
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  return Array.from(hash, n => n.toString(16).padStart(2, '0')).join('') === pack.sha256
+}
+
+// The panel and any Tell tabs can select the same file simultaneously.
+// Check the cache *inside* the lock so only the first reader downloads it.
+export function readBytes(pack, signal, progress, existing) {
+  const read = () => readFile(pack, signal, progress, existing)
+  if (globalThis.location?.protocol === 'chrome-extension:' && navigator.locks) {
+    return navigator.locks.request('tell-model-' + pack.sha256, {signal}, read)
+  }
+  return read()
+}
+
+async function readFile(pack, signal, progress, existing) {
   const urls = keys(pack)
   let cache, parts
   try {
     cache = await caches.open(cacheName)
     parts = await lookup(cache, urls)
   } catch { /* Private browsing can disable storage. */ }
+  signal.throwIfAborted()
   const cached = !!parts
   if (!cached) {
-    const response = await fetch(modelUrl(pack), { signal, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
+    const response = existing ? new Response(existing) :
+      await fetch(modelUrl(pack), { signal, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
     if (!response.ok) throw Error('Model download failed (' + response.status + '). Try again.')
     parts = [response]
   }
@@ -63,8 +90,10 @@ async function read(pack, signal, progress) {
       progress(offset)
     }
   }
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
-  if (offset !== bytes.length || Array.from(hash, n => n.toString(16).padStart(2, '0')).join('') !== pack.sha256) {
+  signal.throwIfAborted()
+  const valid = offset === pack.size && await verified(pack, bytes)
+  signal.throwIfAborted()
+  if (!valid) {
     await discard(cache, urls)
     throw Error('Model verification failed. Please retry.')
   }
@@ -79,14 +108,18 @@ async function read(pack, signal, progress) {
     }
   }
   signal.throwIfAborted()
-  if (pack.repo) return bytes.buffer
+  return bytes.buffer
+}
+
+async function decode(pack, bytes) {
+  if (pack.repo) return bytes
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
   return new Response(stream).arrayBuffer()
 }
 
-export async function loadPack(pack, signal, progress) {
+export async function loadPack(pack, signal, progress, read = readBytes) {
   const total = detector.size + pack.size
-  const vad = await read(detector, signal, n => progress(n / total))
-  const model = await read(pack, signal, n => progress((detector.size + n) / total))
+  const vad = await decode(detector, await read(detector, signal, n => progress(n / total)))
+  const model = await decode(pack, await read(pack, signal, n => progress((detector.size + n) / total)))
   return {model, vad}
 }

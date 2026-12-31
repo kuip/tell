@@ -198,6 +198,10 @@
   // Only the local isolated script keeps a copy of the original value.
   function edit({id,action,value,advance}) {
     if (!active || active.id!==id) return {error:'Select the field again.'}
+    if (action==='isFocused') {
+      const {field}=active
+      return {focused:field.getRootNode().activeElement===field && eligible(field) && visible(field)}
+    }
     if (action==='skip' || action==='back') {
       const {field,type}=active
       if (document.hidden || !eligible(field) || field.type!==type || !visible(field)) return {error:'Select the field again.'}
@@ -332,7 +336,7 @@
     actions=[]
     for (const tree of actionRoots) {
       if (!tree.isConnected) actionRoots.delete(tree)
-      else actions.push(...tree.querySelectorAll(panel ? actionSelector : buttonSelector))
+      else actions.push(...tree.querySelectorAll(actionSelector))
     }
     return actions
   }
@@ -474,6 +478,26 @@
   // Only the private extension iframe can connect. No messages or transcripts
   // pass through the site's window or any page-controlled DOM node.
   const panelUrl = chrome.runtime.getURL('panel.html')
+  // The panel's editing connection belongs to the top document. Each frame
+  // gets a separate visibility signal so even embedded forms lose their
+  // numbers when Chrome closes the panel.
+  let numbers
+  function hideNumbers() {
+    numbers=null
+    host.remove()
+    for (const badge of badges.values()) badge.remove()
+    badges.clear()
+    for (const button of controls.values()) button.hidden=true
+    actions=null
+  }
+  chrome.runtime.onConnect.addListener(port=>{
+    if (port.name!=='tell-numbers' || port.sender?.url!==panelUrl) return
+    numbers=port
+    port.onDisconnect.addListener(()=>{
+      if (numbers===port) hideNumbers()
+    })
+    refresh()
+  })
   if (window===top) chrome.runtime.onConnect.addListener(port=>{
     if (port.name!=='tell' || port.sender?.url!==panelUrl) return
     panel=port
@@ -481,6 +505,7 @@
     refresh()
     port.onMessage.addListener(message=>{
       if (panel!==port) return
+      if (message.kind==='deselect' && current?.id===message.id) return release()
       cancelFirst()
       if (message.kind!=='first' || document.hidden) return
       firstTimer=setTimeout(()=>{
@@ -499,6 +524,7 @@
     })
     if (current) port.postMessage({kind:'target',target:current})
     else if (focused && focused.matches(':focus') && eligible(focused)) announce(focused,true)
+    else port.postMessage({kind:'noSelection'})
   })
   chrome.runtime.onMessage.addListener((m,sender,reply)=>{
     if (sender.id!==chrome.runtime.id) return
@@ -554,7 +580,10 @@
       button.remove()
       controls.delete(field)
     }
-    numberItems()
+    if (numbers) {
+      numberItems()
+      if (!host.isConnected) document.documentElement.append(host)
+    }
     buttons.className=''
     if (active) {
       const {field,type,id,openingUntil} = active
@@ -626,8 +655,9 @@
     tree.addEventListener('scroll',refresh,true)
     scan(tree)
   }
-  document.documentElement.append(host)
   watch(document)
+  // An iframe may be added after the panel connected to the existing frames.
+  if (window!==top) send({kind:'frameReady'})
   resize.observe(document.documentElement)
   window.addEventListener('resize',refresh)
   // A script calling focus() must never be enough to start recording.
@@ -686,6 +716,7 @@
     }
   },true)
   window.addEventListener('pagehide',()=>{
+    hideNumbers()
     cancelFirst()
     stopAnnouncement()
     if (active) send({kind:'lost',id:active.id})

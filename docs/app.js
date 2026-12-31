@@ -1,6 +1,8 @@
+import {bindSelection} from './engine/selection.js'
 import { controller, navigationCommand } from './core/fields.js'
 import { speech } from './engine/speech.js'
-import { packs, allPacks, detector, packFor, ggufPacks, ggufFor } from './engine/catalog.js'
+import { allPacks, detector, packFor } from './engine/catalog.js'
+import { sharedModels } from './engine/shared.js'
 import { stored, removePacks } from './engine/models.js'
 
 const el = id => document.getElementById(id)
@@ -9,28 +11,6 @@ const record = el('record'), text = el('text'), status = el('status')
 const names = new Intl.DisplayNames(['en'], {type:'language'})
 const mb = size => (size / 1e6).toFixed(1) + ' MB'
 const selectedPack = () => packFor(language.value, engine.value)
-let preferred = 'en'
-try { preferred = localStorage.getItem('tell-lang') || preferred } catch {}
-
-for (const pack of ggufPacks) engine.append(new Option(pack.title,pack.engine))
-
-function listLanguages() {
-  const pack = ggufFor(engine.value)
-  const auto = engine.value === 'parakeet'
-  language.replaceChildren()
-  if (auto) {
-    language.add(new Option('Automatic', 'auto'))
-  } else {
-    const codes = pack?.languages ?? packs.flatMap(p => p.languages)
-    for (const code of [...codes].sort((a,b) => names.of(a).localeCompare(names.of(b)))) {
-      language.add(new Option(names.of(code),code))
-    }
-    language.value = codes.includes(preferred) ? preferred : 'en'
-  }
-  language.disabled = auto
-}
-listLanguages()
-
 for (let i=0; i<29; i++) {
   const path = document.createElementNS('http://www.w3.org/2000/svg','path')
   const t = i/28
@@ -43,19 +23,13 @@ for (let i=0; i<29; i++) {
   el('lines').append(path)
 }
 
-let phase = 'idle', target, targetType, targetField, example, revision = 0
+let phase = 'idle', target, targetType, targetField, example
 function tell(message, error=false) {
-  revision++
   status.textContent = message
   status.classList.toggle('error',error)
 }
-async function describe() {
-  const id = ++revision
-  const pack = selectedPack()
-  const bytes = (await stored(pack) ? 0 : pack.size) + (await stored(detector) ? 0 : detector.size)
-  if (revision !== id) return
-  const model = bytes ? mb(bytes) + ' download on first use' : 'Model saved on this device'
-  tell(model + ' · Live preview')
+function describe() {
+  tell(mic.ready ? 'Model ready · Live preview' : mic.downloading ? 'Preparing speech model…' : 'Choose a model or download it again.')
 }
 function updateButtons() {
   el('apply').disabled = !text.value.trim() || phase !== 'idle'
@@ -134,6 +108,7 @@ function setPhase(next) {
   const busy = phase !== 'idle'
   form.inert = busy
   for (const control of [engine,language,el('models'),el('guide'),el('example'),el('resetForm'),text]) control.disabled = busy
+  if (phase==='loading' && mic.downloading) engine.disabled=language.disabled=false
   if (engine.value === 'parakeet') language.disabled = true
   if (phase === 'loading') text.value = ''
   updateButtons()
@@ -143,24 +118,20 @@ function setPhase(next) {
   el('wave').style.transform = ''
   el('action').textContent = labels[next]
   record.setAttribute('aria-label',labels[next])
-  el('progress').hidden = true
   if (next === 'loading') tell('Preparing speech model…')
   if (next === 'permission') tell('Waiting for microphone permission…')
   if (next === 'live') tell('Listening for ' + target)
   if (next === 'finishing') tell('Finishing ' + target + '…')
 }
+const shared = await sharedModels()
 const mic = speech({
+  readModel: shared?.read,
   state:setPhase,
   level(rms) {
     if (reduced.matches) return
     const power = Math.min(1, rms*9)
     record.style.setProperty('--glow', power*15 + 'px')
     el('wave').style.transform = 'scaleY(' + (0.65+power*0.7) + ')'
-  },
-  progress(ratio) {
-    el('progress').hidden = false
-    el('progress').value = ratio
-    tell(ratio < 1 ? 'Loading model · ' + Math.floor(ratio*100) + '%' : 'Starting engine…')
   },
   partial(phrase) { text.value = phrase; text.scrollLeft = text.scrollWidth },
   result:apply,
@@ -198,23 +169,22 @@ el('example').onclick = () => apply(example)
 text.oninput = updateButtons
 el('clear').onclick = () => { text.value = ''; updateButtons(); describe() }
 el('resetForm').onclick = () => { fields.reset(); el('clear').onclick() }
-language.onchange = () => {
-  preferred = language.value
-  try { localStorage.setItem('tell-lang', preferred) } catch {}
-  describe()
-}
-engine.onchange = () => { listLanguages(); describe() }
 for (const dialog of document.querySelectorAll('dialog')) dialog.querySelector('button').onclick = () => dialog.close()
 el('guide').onclick = () => el('help').showModal()
 async function showPacks() {
   const list = []
   let count = 0
+  const sharedFiles = await shared?.saved().catch(() => null)
+  if (sharedFiles) list.push('Manage shared files in the Tell extension under Models.\n')
+  else if (sharedFiles === null) list.push('Reload Tell to reconnect to the extension.\n')
   for (const pack of allPacks) {
     const saved = await stored(pack)
+    const inExtension = sharedFiles?.has(pack.sha256)
     if (saved) count++
-    if (saved || pack === selectedPack() || pack === detector) {
+    if (saved || inExtension || pack === selectedPack() || pack === detector) {
       const title = pack.title || pack.languages.map(code => names.of(code)).join(', ') || 'Voice detector'
-      list.push(title + ' · ' + mb(pack.size) + (saved ? ' · Saved' : ' · Download on use'))
+      const where = [saved && 'Page', inExtension && 'Extension'].filter(Boolean).join(' + ')
+      list.push(title + ' · ' + mb(pack.size) + ' · ' + (where || 'Not saved'))
     }
   }
   el('files').textContent = list.join('\n')
@@ -228,5 +198,5 @@ el('remove').onclick = async () => {
   describe()
 }
 updateButtons()
-describe()
+bindSelection(mic,describe,cancel,shared)
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {})

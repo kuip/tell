@@ -65,7 +65,7 @@ test('non-GGUF data is rejected before GPU allocation',()=>{
 })
 
 const folder=process.env.TELL_TEST_GGUF
-for(const pack of ggufPacks){
+for(const pack of ggufPacks.filter(pack=>pack.engine!=='qwen')){
   test(pack.title+' builds valid short and full-length WebGPU graphs',{skip:!folder},()=>{
     const data=readFileSync(folder+'/'+pack.file)
     const m=indexGGUF(data.buffer)
