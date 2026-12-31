@@ -9,7 +9,7 @@ export function navigationCommand(phrase) {
 
 const months = 'january february march april may june july august september october november december'.split(' ')
 const small = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
-const tens = 'twenty thirty forty fifty'.split(' ')
+const tens = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
 const pad = n => String(n).padStart(2,'0')
 
 function number(text) {
@@ -20,13 +20,17 @@ function number(text) {
   return (2 + tens.indexOf(ten))*10 + (unit ? small.indexOf(unit) : 0)
 }
 
+export function cardinal(text) {
+  return text.replace(/^(\d+)(?:st|nd|rd|th)$/, '$1')
+    .replace(/\b(first|second|third|fifth|eighth|ninth|twelfth|[a-z]+tieth)$/, word =>
+      ({first:'one',second:'two',third:'three',fifth:'five',eighth:'eight',ninth:'nine',twelfth:'twelve'})[word] || word.replace(/ieth$/, 'y'))
+    .replace(/([a-z])th$/, '$1')
+}
+
 function namedDate(text, now) {
   const match = text.match(/^([a-z]+) (?:the )?(.+?)(?:,? (\d{4}))?$/)
   if (!match || !months.includes(match[1])) return null
-  const day = match[2].replace(/^(\d+)(?:st|nd|rd|th)$/, '$1')
-    .replace(/\b(first|second|third|fifth|eighth|ninth|twelfth|twentieth|thirtieth)$/, word =>
-      ({first:'one',second:'two',third:'three',fifth:'five',eighth:'eight',ninth:'nine',twelfth:'twelve',twentieth:'twenty',thirtieth:'thirty'})[word])
-    .replace(/([a-z])th$/, '$1')
+  const day = cardinal(match[2])
   return [match[3] || now.getFullYear(), pad(months.indexOf(match[1])+1), pad(number(day))].join('-')
 }
 

@@ -21,10 +21,10 @@ The WASM binaries and WebGPU shaders ship with the site. The browser downloads m
 
 ## Chrome extension
 
-The [Chrome extension guide](docs/extension.html) includes installation steps and a practice form. Tell adds a small microphone beside editable inputs, textareas and native selects. The same six engines, language options, live previews and model manager run in an iframe in [Chrome’s side panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel). Opening Tell narrows the webpage, including fixed headers and full-width forms. Closing it restores the available width. Chrome controls the side and width. To keep the form on the left, choose **Right** in [Settings → Appearance → Side panel](https://support.google.com/chrome/answer/13156494?hl=en).
+The [Chrome extension guide](docs/extension.html) includes installation steps and a practice form. Tell adds a purple number beside editable inputs, textareas and native selects. The same six engines, language options, live previews and model manager run in an iframe in [Chrome’s side panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel). Opening Tell narrows the webpage, including fixed headers and full-width forms. Closing it restores the available width. Chrome controls the side and width. To keep the form on the left, choose **Right** in [Settings → Appearance → Side panel](https://support.google.com/chrome/answer/13156494?hl=en).
 
 1. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select [`extension/`](extension/). The folder includes the runtime and styles. For an existing installation, update the same directory and click **Reload** on Tell. See [Chrome’s installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked).
-2. Reload a form. Click Tell’s toolbar icon to show or hide the panel. Click a field’s microphone or press **Alt+V** in the field to open Tell and select that field. Tell preserves any text selection for replacement. If the site replaces the field while resizing, the panel stays open and asks you to select the field again.
+2. Reload a form. Click Tell’s toolbar icon to show or hide the panel. Click a field’s number or press **Alt+V** in the field to open Tell and select that field. Tell preserves any text selection for replacement. If the site replaces the field while resizing, the panel stays open and asks you to select the field again.
 3. **Listen automatically** is on by default. Choose **Allow** in the first-use microphone setup tab, then **Return to form**. Tell downloads the selected model and starts listening. With Tell open, click or Tab into another field to dictate there. Turn off **Listen automatically** to choose the engine and language and start recordings manually.
 4. Say your answer once, even if it’s a single word. With automatic listening on, Tell applies the final transcript after about a second of silence. For longer dictation with pauses, turn off **Listen automatically**. For text, **Stop listening** leaves the transcript in the panel for review. Edit it or type your own text, then choose **Insert text**.
 5. In a number field such as Travelers, say “two” and pause to enter 2 automatically. Tell checks the allowed range and step. For a native select, date, time, local date and time, month or week, wait for the choices, say an answer and pause. Say a label or “option two” for a list. “Today” and “now” both use the current local date. A date-time field also gets the current hour and minute. For a specific time, try “next Friday at two thirty PM”. Tell checks the field’s current options and constraints before applying the final answer. If it doesn’t match, Tell repeats the answer and choices and listens again on the same field. In manual mode use **Stop listening** to finish and **Start listening** to retry.
@@ -32,6 +32,18 @@ The [Chrome extension guide](docs/extension.html) includes installation steps an
 7. For a checkbox, say “yes”, “checked” or “on” to select it and “no”, “unchecked” or “off” to clear it. A required checkbox must be checked to continue.
 8. **Clear** discards the transcript and stops any active recording. **Undo** reverses the last answer, including after an automatic move to the next field. **Escape** or switching fields cancels an unfinished recording.
 9. Say **“back”** to hear the previous field and its current value. A new answer replaces the entire value. Say **“skip”** to keep it and move forward. At either end of the form Tell stays on the current field.
+
+### Navigate by voice
+
+Fields and buttons show their numbers on the main page. Opening the panel also shows link numbers. Each group starts at 1. Speak while Tell is listening, or use **Start listening** on a page with no field selected.
+
+| Pages show | Say | Result |
+| --- | --- | --- |
+| Purple fields | “Go to field five” or “go to field number five” | Leave the current value intact, focus the requested field, read it and listen. |
+| Teal links | “Go to link six” or “go to the first link, new tab” | Follow the link or open it in a new tab. |
+| Amber buttons | “Press button 2”, “click Send”, “press Reset button” or “tap Undo” | Activate the button. Use a number if the name is ambiguous. |
+
+Tell treats phrases beginning with “go to” as navigation, including “go to example dot com”. Only a final transcript can trigger a command. A button can submit or reset the form immediately. If no page button matches “tap Undo”, Tell uses its own Undo when available.
 
 ### Open a website
 
@@ -43,7 +55,7 @@ After the page loads, Tell focuses the first available field in tab order and re
 
 Open the gear in the Tell panel or choose **Extension options** in Chrome. Turn on **Auto-read fields on focus** to hear field labels and instructions as you click, Tab or Shift+Tab between supported controls. The **Auto-read** shortcut in the panel controls the same setting. Tell saves it locally and leaves it off on new installs.
 
-Auto-read works with the panel closed. A draft waiting for review stays with its field until you insert or clear it, or explicitly choose another field’s microphone or press **Alt+V**. Click the speaker beside the field name to read it on demand or stop playback. Tell pauses automatic reading during dictation.
+Auto-read works with the panel closed. A draft waiting for review stays with its field until you insert or clear it, or explicitly choose another field’s number or press **Alt+V**. Click the speaker beside the field name to read it on demand or stop playback. Tell pauses automatic reading during dictation.
 
 Tell uses [Chrome’s text-to-speech API](https://developer.chrome.com/docs/extensions/reference/api/tts) with local system voices. It tries to match the field or page language. It reads the field label and linked help text (`aria-describedby` or `aria-description`), falling back to the title or placeholder. It reads the current value only when you say “back” or “previous field”. For lists it announces the available option labels. For dates and times it reads short lists of allowed values or describes the range and step. If no local voice is available, you can still dictate.
 

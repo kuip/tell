@@ -1,4 +1,5 @@
 import {navigationCommand,normalize,parse} from '../core/fields.js'
+import {browserCommand} from '../core/commands.js'
 import {spokenAddress,webAddress} from '../core/address.js'
 
 // The worklet delivers 40 ms at 16 kHz. Short answers can be over before
@@ -84,7 +85,7 @@ function repeatedText(text) {
 // silence. Never substitute a speculative preview for a final transcript.
 export async function retryAnswer(session, text, {type,language,samples}) {
   // A command is valid even where an ordinary word would fail validation.
-  if (navigationCommand(text)) return text
+  if (navigationCommand(text) || browserCommand(text)) return text
   const calendar = ['date','datetime-local','time'].includes(type)
   const numeric = type==='number'
   const checkbox = type==='checkbox'
@@ -128,6 +129,7 @@ export async function retryAnswer(session, text, {type,language,samples}) {
     for (let i=0; i<audio.length; i+=frame) await session.push(audio.subarray(i,i+frame),false)
     const second = await session.finish()
     const reading = double ? repeatedText(second) : second
+    if (reading && browserCommand(reading)) return word ? text : reading
     if (address) {
       if (reading && webAddress(spokenAddress(reading))) return reading
       continue

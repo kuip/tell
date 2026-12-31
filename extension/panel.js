@@ -2,6 +2,7 @@ import {speech} from './runtime/engine/speech.js'
 import {allPacks, detector, ggufPacks, ggufFor, packFor, packs} from './runtime/engine/catalog.js'
 import {stored,removePacks} from './runtime/engine/models.js'
 import {navigationCommand,parse} from './runtime/core/fields.js'
+import {browserCommand} from './runtime/core/commands.js'
 import {fieldReader} from './reader.js'
 import {bindAutoRead} from './settings.js'
 import {addressBar} from './address.js'
@@ -42,7 +43,7 @@ const reader=fieldReader(chrome.tts,(active,error)=>{
 const names = new Intl.DisplayNames(['en'], {type:'language'})
 const mb = size => (size/1e6).toFixed(1)+' MB'
 const selected = () => packFor(language.value,engine.value)
-let target, phase='idle', undo=false, revision=0, preferred='en', writing=false
+let target, page, phase='idle', undo=false, revision=0, preferred='en', writing=false
 function request(action,value) {
   const advance=action==='apply' && autoListen.checked
   return chrome.tabs.sendMessage(tabId,{kind:'edit',action,value,id:target.id,advance},{documentId:target.owner})
@@ -81,13 +82,13 @@ function update() {
   const busy=phase!=='idle'
   for (const control of [engine,language,el('models'),words]) control.disabled=busy||writing
   if (engine.value==='parakeet') language.disabled=true
-  record.disabled=(!target && !urlSession)||writing||phase==='finishing'
+  record.disabled=(!target && !urlSession && (!page || !!words.value && !busy))||writing||phase==='finishing'
   url.disabled=writing
   urlMic.disabled=writing||phase==='finishing'
   urlMic.classList.toggle('stop',!!urlSession)
   urlMic.title=urlSession ? (phase==='live'?'Stop URL dictation':'Cancel URL dictation') : 'Dictate URL'
   urlMic.setAttribute('aria-label',urlMic.title)
-  el('field').textContent=urlSession?'Go to URL':target?.label||'Select a field'
+  el('field').textContent=urlSession?'Go to URL':target?.label||(!target && busy?'Voice command':'Select a field')
   read.disabled=!target||busy||checking
   updateTranscript()
   el('undo').disabled=!!urlSession||writing||!undo||(busy && !target?.advanced)
@@ -141,7 +142,7 @@ function clearTarget() {
   if (phase!=='idle') mic.cancel()
   target=null
   writing=undo=insertOnStop=false
-  el('hint').textContent='Choose the microphone beside a field or press Alt+V in it.'
+  el('hint').textContent='Click the number beside a field or press Alt+V in it.'
   el('permission').hidden=true
   status(landing ? 'Waiting for the first field…' : 'The page changed. Select a field again.')
   update()
@@ -173,6 +174,53 @@ async function navigate(command) {
       if (target===field && !words.value && !el('manage').open) start()
     })
   } else if (!answer?.moved) status(answer?.error||'Select the field again.',true)
+}
+async function runCommand(command) {
+  const source=page, field=target
+  const fromUrl=!!urlSession
+  resetAddress()
+  if (!fromUrl) words.value=''
+  insertOnStop=false
+  writing=true
+  update()
+  try {
+    if (command.kind==='unknown') throw Error('Try “go to field five” or “go to link six”.')
+    const tab=await chrome.tabs.get(tabId)
+    if (document.hidden || !tab.active || page!==source || field!==target) return
+    let answer
+    if (command.kind==='url') answer={url:command.url}
+    else {
+      answer=await chrome.tabs.sendMessage(tabId,{kind:'browser',command},{frameId:0})
+      if (source!==page || target!==field || document.hidden) return
+      if (answer?.missing && command.kind==='button' && command.name==='undo' && undo) {
+        writing=false
+        await apply('undo')
+        return
+      }
+      if (answer?.error) throw Error(answer.error)
+    }
+    if (answer?.url) {
+      if (command.newTab) {
+        await chrome.tabs.create({openerTabId:tabId,url:answer.url})
+        status('Opened in a new tab.')
+      } else {
+        url.value=answer.url
+        address.schedule()
+      }
+    } else if (answer?.clicked) status('Activated '+answer.clicked+'.')
+  } catch (error) {
+    if (source!==page || field!==target || document.hidden) return
+    const message=error.message || 'Could not use that command.'
+    status(message,true)
+    reader.speak({label:message,lang:field?.lang},()=>{
+      if (source===page && target===field && autoListen.checked && !el('manage').open) start(fromUrl)
+    })
+  } finally {
+    if (field===target && source===page) {
+      writing=false
+      update()
+    }
+  }
 }
 async function apply(action) {
   if (writing || !target) return
@@ -227,7 +275,7 @@ async function openSetup() {
   }
 }
 async function start(forUrl=false,fromFocus=false) {
-  if (checking || (!target && !forUrl) || document.hidden || phase!=='idle' || writing) return
+  if (checking || (!target && !forUrl && !page) || document.hidden || phase!=='idle' || writing) return
   address.cancel()
   reader.stop()
   const check=checking={}
@@ -247,7 +295,8 @@ async function start(forUrl=false,fromFocus=false) {
       urlSession={original:url.value}
       address.show('Preparing URL dictation…')
     }
-    mic.start(engine.value,language.value,forUrl?'address':field.type,autoListen.checked)
+    if (!field && !forUrl) page.postMessage({kind:'cancelFirst'})
+    mic.start(engine.value,language.value,forUrl?'address':field?.type || 'command',autoListen.checked)
   } finally {
     if (checking===check) checking=null
     update()
@@ -293,6 +342,8 @@ const mic=speech({
     updateTranscript()
   },
   result(text,pausedAfterSpeech) {
+    const browser=browserCommand(text)
+    if (browser) return runCommand(browser)
     if (urlSession) {
       const original=urlSession.original
       urlSession=null
@@ -303,6 +354,11 @@ const mic=speech({
         address.show('No address detected. Try again.',true)
       } else address.schedule()
       return status('URL dictation finished.')
+    }
+    if (!target) {
+      words.value=''
+      update()
+      return status('Try “go to link six” or “click send”.',true)
     }
     const command=navigationCommand(text)
     if (command) return navigate(command)
@@ -435,7 +491,7 @@ async function init() {
     else if (!read.disabled) reader.speak(target)
   })
   function receive(message) {
-    if (message.kind==='noFields') status('No available fields found. Select a field to begin.')
+    if (message.kind==='noFields') status('No available fields found. Start listening for a page command.')
     if (message.kind==='target') changeTarget(message.target)
     if (message.kind==='lost' && message.id===target?.id) clearTarget()
     if (message.kind==='suspend' && (reader.active || checking || phase!=='idle')) cancel()
@@ -452,10 +508,10 @@ async function init() {
     if (message.kind==='stopFocus' && message.id===focusId) reader.stop()
     if (message.kind==='escape') escape()
   }
-  let page
   function connect() {
     if (page) return
     page=chrome.tabs.connect(tabId,{frameId:0,name:'tell'})
+    update()
     page.onMessage.addListener(receive)
     page.onDisconnect.addListener(()=>{
       const failed=chrome.runtime.lastError
@@ -468,7 +524,8 @@ async function init() {
     })
   }
   chrome.tabs.onUpdated.addListener((id,change,tab)=>{
-    if (id!==tabId || !landing || change.status!=='complete') return
+    if (id!==tabId || change.status!=='complete') return
+    if (!landing) return connect()
     cancelLanding()
     if (document.hidden || !tab.active || phase!=='idle' || el('manage').open) return
     connect()
@@ -494,7 +551,7 @@ async function init() {
     else if (phase==='live') mic.stop()
     else cancel()
   }
-  words.oninput=()=>{reader.stop();updateTranscript()}
+  words.oninput=()=>{reader.stop();update()}
   el('clear').onclick=()=>{
     reader.stop()
     if (phase!=='idle') mic.cancel()

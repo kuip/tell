@@ -1,7 +1,7 @@
 // Sources under docs/ are canonical. Keep the browser runtime together so
 // Chrome can load extension/ directly as well as the distribution folder.
 export const runtimeFiles = [
-  'style.css', 'core/fields.js', 'core/address.js',
+  'style.css', 'core/fields.js', 'core/address.js', 'core/commands.js',
   'engine/catalog.js', 'engine/mic.js', 'engine/models.js', 'engine/runtimes.js',
   'engine/speech.js', 'engine/answers.js','engine/worker.js', 'engine/recognition.js',
   'engine/webgpu.js', 'engine/zipformer.js', 'engine/gguf.js', 'engine/gguf-gpu.js', 'engine/gguf.wgsl',

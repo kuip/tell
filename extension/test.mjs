@@ -75,15 +75,18 @@ try {
   const width=await page.evaluate(()=>innerWidth)
   const restored=()=>page.waitForFunction(w=>innerWidth===w,width)
 
-  const clickMic=async locator=>{
+  const clickFieldNumber=async locator=>{
     await locator.scrollIntoViewIfNeeded()
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
     const box=await locator.boundingBox()
-    await page.mouse.click(box.x+box.width+16,box.y+18,{delay:90})
+    await page.mouse.click(box.x-9,box.y+4,{delay:90})
   }
   for (const id of ['password','locked','disabled','pin']) {
-    await clickMic(field(id))
-    assert.equal(await field(id).evaluate(e=>document.elementFromPoint(e.getBoundingClientRect().right+16,e.getBoundingClientRect().top+18).tagName),'FORM')
+    await clickFieldNumber(field(id))
+    assert.ok(await field(id).evaluate(e=>{
+      const rect=e.getBoundingClientRect()
+      return ['HTML','BODY'].includes(document.elementFromPoint(rect.left-9,rect.top+4).tagName)
+    }))
   }
   assert.ok(!page.frames().some(f=>f.url().includes('panel.html')))
   await field('full').fill('Hello world')
@@ -92,6 +95,12 @@ try {
     window.events=[]
     for (const type of ['input','change','submit']) document.addEventListener(type,event=>{if (!event.isTrusted || event.type==="submit") window.events.push(event.type)})
   })
+  // The number is the only dictation button. The old microphone area is clear.
+  assert.deepEqual(await field('full').evaluate(e=>{
+    const rect=e.getBoundingClientRect()
+    return [document.elementFromPoint(rect.left-9,rect.top+4).tagName,
+      document.elementFromPoint(rect.right+16,rect.top+18).tagName]
+  }),['DIV','LABEL'])
   // Use a fresh permission state and a simulated device. Auto-accepting all
   // media requests would mask Chrome dismissing a side panel's first prompt.
   const cdp=await context.newCDPSession(page)
@@ -99,7 +108,7 @@ try {
     permission:{name:'microphone'},setting,origin:worker.url()
   })
   const setupOpened=context.waitForEvent('page')
-  await clickMic(field('full'))
+  await clickFieldNumber(field('full'))
   const setup=await setupOpened
   await setup.waitForURL(new URL('permission.html',worker.url()).href)
   await page.bringToFront()
@@ -200,7 +209,7 @@ try {
   assert.deepEqual(await page.evaluate(()=>window.events),['input','change'])
   await panel.click('undo')
   await value('full','Hello world')
-  await clickMic(field('mail'))
+  await clickFieldNumber(field('mail'))
   await selected('Email')
   await focused(field('mail'))
   assert.deepEqual((await readings()).at(-1),['Email. Use a work address.','Local'])
@@ -219,7 +228,7 @@ try {
   assert.deepEqual(await spoken(),[])
   await apply('Alex at example dot org.')
   await value('mail','alex@example.org')
-  await clickMic(field('guests'))
+  await clickFieldNumber(field('guests'))
   await selected('Guests')
   assert.deepEqual((await readings()).slice(-2),['stop',['Guests','Local']])
   await apply('twelve')
@@ -227,7 +236,7 @@ try {
   assert.equal(await field('guests').inputValue(),'')
   await apply('two.')
   await value('guests','2')
-  await clickMic(field('notes'))
+  await clickFieldNumber(field('notes'))
   await selected('Notes')
   await focused(field('notes'))
   assert.deepEqual((await readings()).at(-1),['Notes. Write a short comment.','Local'])
@@ -236,7 +245,7 @@ try {
   await panel.wait(doc=>doc.querySelector('#status').textContent.includes('changed'))
   await value('notes','Manual edit')
   await field('notes').evaluate(e=>e.setSelectionRange(7,11))
-  await clickMic(field('notes'))
+  await clickFieldNumber(field('notes'))
   await panel.wait(doc=>doc.querySelector('#words').value==='')
   await focused(field('notes'),[7,11])
   assert.deepEqual((await readings()).at(-1),['Notes. Write a short comment.','Local'])
@@ -333,7 +342,7 @@ try {
     el.setAttribute('aria-label','Dynamic')
     document.body.append(el)
   })
-  await clickMic(field('live'))
+  await clickFieldNumber(field('live'))
   await selected('Dynamic')
   await apply('Added')
   await value('live','Added')
@@ -341,7 +350,7 @@ try {
   await field('live').evaluate(e=>e.remove())
   await panel.wait(doc=>doc.querySelector('#record').disabled && doc.querySelector('#field').textContent==='Select a field')
   assert.ok(await panel.evaluate(doc=>doc.querySelector('#insert').disabled && doc.querySelector('#words').value==='Keep this draft'))
-  await clickMic(field('full'))
+  await clickFieldNumber(field('full'))
   await selected('Full name')
   assert.equal(await panel.evaluate(doc=>doc.querySelector('#words').value),'Keep this draft')
   await panel.close()
@@ -360,18 +369,18 @@ try {
       setTimeout(()=>input.style.display='',120)
     },{once:true})
   })
-  await clickMic(field('quick'))
+  await clickFieldNumber(field('quick'))
   const quick=await opening()
   await quick.wait(doc=>doc.querySelector('#field').textContent==='Quick search')
   await quick.fill('Test')
   await quick.click('insert')
   await value('quick','Test')
   await field('quick').evaluate(e=>e.replaceWith(e.cloneNode()))
-  await quick.wait(doc=>doc.querySelector('#record').disabled)
+  await quick.wait(doc=>doc.querySelector('#field').textContent==='Select a field' && doc.querySelector('#insert').disabled)
   await quick.close()
   await restored()
   const child=page.frames().find(f=>f.url()==='https://sub.example/')
-  await clickMic(child.locator('#child'))
+  await clickFieldNumber(child.locator('#child'))
   const nestedPanel=await opening()
   await nestedPanel.wait(doc=>doc.querySelector('#field').textContent==='Inside frame')
   await focused(child.locator('#child'))
@@ -447,13 +456,13 @@ try {
     await listening()
     await focused(field('full'))
     assert.ok(await frame.evaluate(doc=>doc.querySelector('#read').disabled))
-    await clickMic(field('mail'))
+    await clickFieldNumber(field('mail'))
     await frame.wait(doc=>doc.querySelector('#field').textContent==='Email')
     await listening()
     await frame.click('autoListen')
     await value('full','')
     await value('mail','alex@example.org')
-    await clickMic(field('full'))
+    await clickFieldNumber(field('full'))
     await frame.wait(doc=>doc.querySelector('#field').textContent==='Full name')
     async function dictate() {
       await frame.click('record')

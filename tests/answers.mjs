@@ -160,3 +160,11 @@ test('a short spoken number is recovered once and inserted as digits',async()=>{
   assert.equal(parse(travelers,await retryAnswer(session,'',clip)),null)
   assert.equal(attempts.length,0)
 })
+
+test('browser commands survive structured answer validation without a second guess',async()=>{
+  for (const type of ['number','date','checkbox','address','select-one']) {
+    for (const text of ['Go to field number five.', 'Press reset button.', 'Go to link six.']) {
+      assert.equal(await retryAnswer({start:assert.fail},text,{type,language:'en',samples:new Float32Array(640).fill(.2)}),text)
+    }
+  }
+})

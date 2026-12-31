@@ -303,26 +303,158 @@
   const root = host.attachShadow({mode:'closed'})
   const style = document.createElement('style')
   style.textContent = `
-    button {pointer-events:auto;position:fixed;display:grid;place-items:center;cursor:pointer;
-      box-sizing:border-box;padding:0;border:1px solid #dcd7ff;border-radius:50%;
-      color:#5636d9;background:#f5f3ff;box-shadow:0 1px 3px #34278020}
-    @media (prefers-color-scheme:dark) {
-      button {border-color:#7969b9;color:#c9bfff;background:#322c57;box-shadow:0 1px 3px #080a1740}
-    }
-    button:hover,button:focus-visible,button[aria-expanded=true] {background:#5737e5;color:white;border-color:#5737e5}
-    button:focus-visible {outline:2px solid #9783fb;outline-offset:2px}
+    button,span {position:fixed;pointer-events:none;user-select:none;box-sizing:border-box;
+      min-width:19px;padding:0 1px;text-align:center;font:700 11px/16px system-ui,sans-serif;font-variant-numeric:tabular-nums;
+      color:#fff;border:1px solid #fff;border-radius:6px;box-shadow:0 1px 3px #11182740}
+    button {pointer-events:auto;cursor:pointer;background:#5839d9}
+    button:hover,button:focus-visible,button[aria-pressed=true] {background:#39209d;outline:2px solid #ad9bff}
     button[hidden] {display:none}
-    svg {width:66%;height:66%}
     .measure button {pointer-events:none}
+    .link {background:#007568}
+    .button {background:#a24b04}
   `
   const buttons = document.createElement('div')
   root.append(style,buttons)
-  // A microphone lives outside the site's search popup. Keep its press
+  // A field number lives outside the site's search popup. Keep its press
   // and release together even when docking moves the popup under the mouse.
   for (const type of ['pointerdown','pointerup','mousedown','mouseup','click']) {
     buttons.addEventListener(type,e=>e.stopPropagation())
   }
   const controls = new Map()
+  // Number the same live elements that voice commands use. All badges live
+  // in Tell's closed shadow tree and leave the page's own hit targets intact.
+  const buttonSelector='button,input:is([type=button],[type=reset],[type=submit],[type=image]),[role=button]'
+  const actionSelector=buttonSelector+',a[href],[role=link]'
+  const actionRoots=new Set()
+  let actions
+  function pageActions() {
+    if (actions) return actions
+    actions=[]
+    for (const tree of actionRoots) {
+      if (!tree.isConnected) actionRoots.delete(tree)
+      else actions.push(...tree.querySelectorAll(panel ? actionSelector : buttonSelector))
+    }
+    return actions
+  }
+  const badges=new Map()
+  const byPosition=(a,b)=>{
+    const position=a.compareDocumentPosition(b)
+    return position & Node.DOCUMENT_POSITION_DISCONNECTED ? 0 :
+      position & Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1
+  }
+  const byTab=(a,b)=>order(a)-order(b) || byPosition(a,b)
+  function fieldsInOrder() {
+    return [...controls.keys()].filter(f=>f.tabIndex>=0 && eligible(f) && visible(f)).sort(byTab)
+  }
+  function items() {
+    const lists={field:fieldsInOrder(),link:[],button:[]}
+    if (window!==top) return lists
+    for (const node of pageActions()) {
+      if (!node.isConnected || types.has(node.type) || node.matches('input[type=password]') || node.closest(':disabled,[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"]') ||
+          !visible(node)) continue
+      const kind=node.matches('[role=button]') || !node.matches('a[href],[role=link]') ? 'button' : 'link'
+      lists[kind].push(node)
+    }
+    lists.link.sort(byPosition)
+    lists.button.sort(byPosition)
+    return lists
+  }
+  function numberItems() {
+    const showing=new Map()
+    const lists=items()
+    for (const [kind,nodes] of Object.entries(lists)) {
+      nodes.forEach((node,i)=>{
+        const rect=node.getClientRects()[0]
+        if (!rect.width || !rect.height || rect.bottom<=0 || rect.top>=innerHeight ||
+            rect.right<=0 || rect.left>=innerWidth) return
+        if (kind==='field' && (rect.width<8 || rect.height<8)) return
+        const x=Math.max(1,rect.left), y=Math.max(1,rect.top)
+        // The top-left corner of a round or pill-shaped button can be empty.
+        const tree=node.getRootNode()
+        const hit=kind==='button' ? tree.elementFromPoint((x+Math.min(rect.right,innerWidth))/2,(y+Math.min(rect.bottom,innerHeight))/2)
+          : tree.elementFromPoint(x+Math.min(4,rect.width/2),y+Math.min(8,rect.height/2))
+        if (!node.contains(hit)) return
+        const width=19+Math.max(0,String(i+1).length-2)*7
+        let left=Math.max(1,Math.min(innerWidth-width,x-width-(kind==='link'?2:0)))
+        let top=Math.max(1,y-(x<width ? 15 : 5))
+        if (kind==='button') {
+          left=Math.max(1,Math.min(innerWidth-width,x-width/3))
+          top=Math.max(1,y-12)
+        }
+        if (kind==='field' && node.type!=='checkbox' && x<width+1 && rect.right+width+2<=innerWidth) {
+          left=rect.right+2
+          top=Math.max(1,y-5)
+        }
+        showing.set(node,{kind,index:i+1,left,top,width,name:kind==='field' ? label(node) : ''})
+      })
+    }
+    // Finish hit testing before changing styles to avoid a layout per badge.
+    for (const [field,button] of controls) button.hidden=showing.get(field)?.kind!=='field'
+    for (const [node,{kind,index,left,top,width,name}] of showing) {
+      let badge=kind==='field' ? controls.get(node) : badges.get(node)
+      if (kind==='field') {
+        badge.title='Dictate into '+name+' (Alt+V)'
+        badge.setAttribute('aria-label','Field '+index+'. '+badge.title)
+        badge.setAttribute('aria-pressed',String(active?.field===node))
+      } else if (!badge) {
+        badge=document.createElement('span')
+        badge.setAttribute('aria-hidden','true')
+        root.append(badge)
+        badges.set(node,badge)
+      }
+      if (badge.className!==kind) badge.className=kind
+      if (badge.textContent!==String(index)) badge.textContent=index
+      badge.style.width=width+'px'
+      badge.style.left=left+'px'
+      badge.style.top=top+'px'
+    }
+    for (const [node,badge] of badges) {
+      if (showing.has(node) && showing.get(node).kind!=='field') continue
+      badge.remove()
+      badges.delete(node)
+    }
+  }
+  function actionName(node) {
+    return referenced(node,'aria-labelledby') || clean(node.getAttribute('aria-label')) ||
+      (node instanceof HTMLInputElement && (clean(node.alt) || clean(node.value) ||
+        (['submit','reset'].includes(node.type) && node.type))) ||
+      clean(node.innerText) || clean(node.querySelector('img[alt]')?.alt) || clean(node.title)
+  }
+  const nameKey=text=>text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+  function act({kind,index,name,newTab}) {
+    if (!panel || document.hidden || !['field','link','button'].includes(kind)) return {error:'Open Tell on the page first.'}
+    cancelFirst()
+    const nodes=items()[kind]
+    if (index===undefined) {
+      const key=nameKey(name)
+      const matches=[]
+      nodes.forEach((node,i)=>{
+        if (key && nameKey(kind==='field'?label(node):actionName(node))===key) matches.push(i+1)
+      })
+      if (matches.length>1) return {error:'More than one '+kind+' matches. Say the '+kind+' number, '+matches.join(' or ')+'.'}
+      index=matches[0]
+    }
+    const node=nodes[index-1]
+    if (!node) return {missing:true,error:'No matching '+kind+'. Try another name or number.'}
+    if (kind==='field') {
+      return pick(node,{follow:true,navigated:'jump'}) ? {moved:true} : {error:'Could not focus that field.'}
+    }
+    if (kind==='link') {
+      const href=node.getAttribute('href')
+      if (href!==null) {
+        let url
+        try {url=new URL(href,node.baseURI)} catch {}
+        if (!url || !['http:','https:'].includes(url.protocol) || url.username || url.password) {
+          return {error:'This link is not a web address.'}
+        }
+        if (newTab) return {url:url.href}
+      } else if (newTab) return {error:'This link has no address to open in a new tab.'}
+    }
+    if (typeof node.click!=='function') return {error:'This control cannot be clicked.'}
+    node.scrollIntoView({block:'nearest',inline:'nearest'})
+    node.click()
+    return {clicked:kind+' '+index}
+  }
   // Reuse the live field scan for forms that render after navigation.
   let firstTimer
   function cancelFirst() {
@@ -331,10 +463,7 @@
   }
   function focusFirst() {
     if (document.hidden || !panel) return cancelFirst()
-    const fields=[...controls.keys()].filter(f=>f.tabIndex>=0 && eligible(f) && visible(f))
-    fields.sort((a,b)=>order(a)-order(b) ||
-      (a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1))
-    for (const field of fields) {
+    for (const field of fieldsInOrder()) {
       if (pick(field,{follow:true,navigated:'first'})) return cancelFirst()
     }
   }
@@ -348,6 +477,8 @@
   if (window===top) chrome.runtime.onConnect.addListener(port=>{
     if (port.name!=='tell' || port.sender?.url!==panelUrl) return
     panel=port
+    actions=null
+    refresh()
     port.onMessage.addListener(message=>{
       if (panel!==port) return
       cancelFirst()
@@ -362,6 +493,8 @@
       if (panel!==port) return
       cancelFirst()
       panel=null
+      actions=null
+      refresh()
       release()
     })
     if (current) port.postMessage({kind:'target',target:current})
@@ -376,6 +509,7 @@
       }
       return reply(true)
     }
+    if (m.kind==='browser' && sender.url===panelUrl) return reply(act(m.command))
     if (m.kind==='edit' && sender.url===panelUrl) return reply(edit(m))
     if (m.kind==='release') {
       if (active?.id===m.id) active=null
@@ -407,55 +541,21 @@
 
   function visible(field) {
     const css = getComputedStyle(field)
-    return field.getClientRects().length && css.visibility==='visible' && css.opacity!=='0' &&
+    return field.getClientRects().length && field.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) && css.visibility==='visible' && css.opacity!=='0' &&
       css.pointerEvents!=='none' && css.webkitTextSecurity==='none'
   }
   function place() {
     pending = false
     if (firstTimer) focusFirst()
     buttons.className='measure'
-    const positions=[]
-    for (const [field,b] of controls) {
-      if (!field.isConnected) {
-        resize.unobserve(field)
-        b.remove()
-        controls.delete(field)
-        continue
-      }
-      const box = field.getBoundingClientRect()
-      let pos
-      const checkbox=field.type==='checkbox'
-      if ((checkbox ? box.width>=8 && box.height>=8 : box.width>=24 && box.height>=14) && box.bottom>0 && box.top<innerHeight && box.right>0 &&
-          box.left<innerWidth && eligible(field) && visible(field)) {
-        const size = Math.min(24,Math.max(16,box.height-4))
-        const rtl = getComputedStyle(field).direction==='rtl'
-        const y = box.top + Math.min(18,box.height/2)
-        const tree = field.getRootNode()
-        // Keep the small checkbox and its following label clickable.
-        const left = checkbox ? !rtl : rtl
-        const edge = left ? box.left : box.right
-        const d = left ? -1 : 1
-        const outside = edge+d*(size/2+4)
-        const neighbor = tree.elementFromPoint(outside,y)
-        const room = outside>=size/2 && outside+size/2<=innerWidth && neighbor && neighbor.contains(field)
-        const inset = hasSelection.has(field.type) || field.type==='email' ? 0 : 21
-        const x = room ? outside : edge-d*(size/2+3+inset)
-        if (tree.elementFromPoint(edge-d*5,y)===field && (room || (!checkbox && tree.elementFromPoint(x,y)===field))) {
-          pos = 'width:'+size+'px;height:'+size+'px;left:'+(x-size/2)+'px;top:'+(y-size/2)+'px'
-        }
-      }
-      positions.push([field,b,pos,pos && label(field)])
+    for (const [field,button] of controls) {
+      if (field.isConnected) continue
+      resize.unobserve(field)
+      button.remove()
+      controls.delete(field)
     }
+    numberItems()
     buttons.className=''
-    for (const [field,b,pos,name] of positions) {
-      b.hidden = !pos
-      if (pos) {
-        b.style.cssText=pos
-        b.title='Dictate into '+name+' (Alt+V)'
-        b.setAttribute('aria-label',b.title)
-        b.setAttribute('aria-expanded',String(active?.field===field))
-      }
-    }
     if (active) {
       const {field,type,id,openingUntil} = active
       const valid = eligible(field) && field.type===type
@@ -482,16 +582,6 @@
     b.type='button'
     b.tabIndex=-1 // Keep Tab in the form. Alt+V opens Tell from the field.
     b.hidden=true
-    const svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
-    svg.setAttribute('viewBox','0 0 24 24')
-    const path=document.createElementNS(svg.namespaceURI,'path')
-    path.setAttribute('d','M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6')
-    path.setAttribute('fill','none')
-    path.setAttribute('stroke','currentColor')
-    path.setAttribute('stroke-width','2')
-    path.setAttribute('stroke-linecap','round')
-    svg.append(path)
-    b.append(svg)
     b.onpointerdown=e=>{
       if (e.isTrusted && e.button===0) b.setPointerCapture(e.pointerId)
     }
@@ -520,14 +610,18 @@
   }
   const seen = new WeakSet()
   function watch(tree) {
+    if (window===top) actionRoots.add(tree)
     if (seen.has(tree)) return
     seen.add(tree)
     const changes = new MutationObserver(records=>{
-      for (const record of records) for (const node of record.addedNodes) scan(node)
+      for (const record of records) {
+        for (const node of record.addedNodes) scan(node)
+        if (record.type==='childList' || ['href','role','type'].includes(record.attributeName)) actions=null
+      }
       refresh()
     })
     changes.observe(tree,{subtree:true,childList:true,attributes:true,attributeFilter:[
-      'type','style','class','disabled','readonly','hidden','inert','autocomplete','aria-hidden','aria-disabled','aria-readonly'
+      'href','role','tabindex','type','style','class','disabled','readonly','hidden','inert','autocomplete','aria-hidden','aria-disabled','aria-readonly'
     ]})
     tree.addEventListener('scroll',refresh,true)
     scan(tree)

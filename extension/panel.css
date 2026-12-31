@@ -64,3 +64,9 @@ dialog {padding:18px;max-height:90vh}
 
 .auto.listen {margin:10px 0 0;color:var(--label)}
 .hint {overflow-wrap:anywhere}
+
+.key {display:flex;flex-wrap:wrap;gap:5px 15px;margin-top:10px;color:var(--label);font-size:12px}
+.key span {display:inline-flex;align-items:center;gap:5px}
+.key b {background:#5839d9;min-width:19px;border-radius:6px;color:white;text-align:center;font:700 11px/18px system-ui,sans-serif}
+.key span:nth-child(2) b {background:#007568}
+.key span:nth-child(3) b {background:#a24b04}

@@ -1,8 +1,8 @@
 // Cache only this project's static shell. The model loader owns verified weights.
 const prefix = 'tell-shell-' + self.registration.scope
-const name = prefix + 'v22'
+const name = prefix + 'v25'
 const files = ['./','index.html','extension.html','extension.css','mark.svg','manifest.webmanifest','style.css','app.js',
-  'core/fields.js','core/address.js','engine/catalog.js','engine/mic.js','engine/models.js','engine/speech.js',
+  'core/fields.js','core/address.js','core/commands.js','engine/catalog.js','engine/mic.js','engine/models.js','engine/speech.js',
   'engine/recognition.js','engine/zipformer.js','engine/webgpu.js',
   'engine/gguf.js','engine/gguf-gpu.js','engine/gguf.wgsl',
   'engine/decoder.js', 'engine/decoder.wgsl', 'vendor/blood-stt/stt-decode.wasm',

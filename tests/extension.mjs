@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runtimeFiles} from '../extension/assets.mjs'
 import {fieldReader,systemVoice} from '../extension/reader.js'
+import {browserCommand} from '../docs/core/commands.js'
 import {spokenAddress,webAddress} from '../docs/core/address.js'
 
 test('address input keeps typed paths intact and expands spoken punctuation',()=>{
@@ -102,4 +103,34 @@ test('cancel during a prompt cannot restart the microphone', async () => {
   reader.stop()
   end()
   assert.equal(reader.active,false)
+})
+
+
+test('browser commands reserve go to and distinguish field, link and button numbers',()=>{
+  for (const phrase of ['Go to the first link - new tab.', 'Go to the 1st link, in a new tab!', 'Go to link one new tab']) {
+    assert.deepEqual(browserCommand(phrase),{kind:'link',index:1,newTab:true})
+  }
+  assert.deepEqual(browserCommand('Go to link 6.'),{kind:'link',index:6,newTab:false})
+  for (const phrase of ['go to field 5', 'Go to field number five.', 'go to the fifth field', 'go to field #5']) {
+    assert.deepEqual(browserCommand(phrase),{kind:'field',index:5,newTab:false})
+  }
+  assert.deepEqual(browserCommand('Go to the twenty-first link'),{kind:'link',index:21,newTab:false})
+  assert.deepEqual(browserCommand('Go to Example dot org slash Case.'),{kind:'url',url:'https://example.org/Case',newTab:false})
+  for (const phrase of ['go to', 'go to something unknown','go to javascript:alert(1)']) {
+    assert.equal(browserCommand(phrase).kind,'unknown')
+  }
+  for (const phrase of ['we go to school','Clicked send','pressure','Tapper','Type go to field 5','First link','send']) {
+    assert.equal(browserCommand(phrase),null)
+  }
+})
+test('button commands support exact names and numbered buttons',()=>{
+  for (const [phrase,name] of [['Click Send.','send'],['press reset button','reset'],['Tap undo','undo'],['press the Save draft button!','save draft']]) {
+    assert.deepEqual(browserCommand(phrase),{kind:'button',name,newTab:false})
+  }
+  for (const phrase of ['press button 2','Press button two.', 'Press button too.', 'Press button to.', 'tap button number 2']) {
+    assert.deepEqual(browserCommand(phrase),{kind:'button',index:2,newTab:false})
+  }
+  assert.equal(browserCommand('Click Too.').name,'too')
+  assert.equal(browserCommand('Press button to continue.').name,'to continue')
+  assert.equal(browserCommand('Too.'),null)
 })

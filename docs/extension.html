@@ -29,10 +29,10 @@
         <li>Unzip the download and move the <strong>tell-chrome</strong> folder somewhere you can keep it.</li>
         <li>Type <code>chrome://extensions</code> in Chrome’s address bar. Turn on <strong>Developer mode</strong> in the upper right.</li>
         <li>Click <strong>Load unpacked</strong> and select the folder containing <code>manifest.json</code>.</li>
-        <li>Reload this page and any open forms. You should see a microphone beside each supported field.</li>
+        <li>Reload this page and any open forms. You should see a purple number beside each supported field.</li>
       </ol>
       <h2>Dictate into a field</h2>
-      <p>Click the microphone beside a field or press <kbd>Alt</kbd> + <kbd>V</kbd> in it. On a Mac, use <kbd>Option</kbd> + <kbd>V</kbd>.</p>
+      <p>Click the purple number beside a field or press <kbd>Alt</kbd> + <kbd>V</kbd> in it. On a Mac, use <kbd>Option</kbd> + <kbd>V</kbd>.</p>
       <p>The first time, choose <strong>Allow</strong> in the microphone setup tab, then <strong>Return to form</strong>. Tell downloads the selected speech model and voice detector from Hugging Face. Wait for <strong>Listening…</strong> before speaking.</p>
       <p>With the panel open, click a field or press <kbd>Tab</kbd> to move to it. Tell starts listening automatically. To set the engine or language before recording, turn off <strong>Listen automatically</strong>.</p>
       <p>Say your answer once, even if it’s just one word. Pause for about a second and Tell inserts it. For longer dictation with pauses, turn off <strong>Listen automatically</strong>. Choose <strong>Stop listening</strong> to review the transcript, then <strong>Insert text</strong>.</p>
@@ -42,6 +42,12 @@
       <p>For a number field like Travelers, say “two” and pause. With automatic listening on, Tell enters <strong>2</strong> and checks the field’s limits.</p>
       <p>For a list, date or time, wait for Tell to read the choices. Say one answer and pause. If it doesn’t match, Tell repeats what it heard and listens again on the same field.</p>
       <p>Say “today” or “now” for today’s date. If the field also asks for a time, either word uses the current local time. For a specific time, say “today at two thirty PM”.</p>
+      <h2>Navigate by voice</h2>
+      <p>Fields and buttons show their numbers on the main page. Open Tell to see link numbers too. Say a command while Tell is listening, even in the middle of a form. On a page without a form, choose <strong>Start listening</strong>.</p>
+      <p><strong>Purple numbers mark fields.</strong> Say “go to field five” or “go to field number five”. Tell leaves your current answer intact, reads the new field and listens.</p>
+      <p><strong>Teal numbers mark links.</strong> Say “go to link six” to follow a link or “go to the first link, new tab” to open it separately. You can also say “go to example dot com”.</p>
+      <p><strong>Amber numbers mark buttons.</strong> Say “press button 2” to activate the button marked 2. You can also say “click Send”, “press Reset button” or “tap Undo”. If several buttons have the same name, use the number. If the page has no Undo button, “tap Undo” reverses your last Tell edit when available.</p>
+      <p>Each group starts at 1. Commands run when recognition finishes. Clicking Send or Reset by voice has the same effect as clicking it yourself.</p>
       <h2>Open a website</h2>
       <p>In the side panel, type or paste an address into <strong>Go to URL</strong>, or use its microphone and say “example dot com”. Tell opens the address in the current tab two seconds after the final transcript or your last edit. Live speech previews never open a page. Keep editing to restart the wait, or press <kbd>Esc</kbd> to cancel.</p>
       <p>Tell focuses the first available field and reads it aloud. With <strong>Listen automatically</strong> on, you can answer as soon as the prompt ends. If the form appears late, Tell waits up to ten seconds after the page loads.</p>
@@ -61,7 +67,7 @@
     </article>
     <section aria-labelledby="try">
       <h2 id="try">Try it here</h2>
-      <p>After installing, reload this page and click the microphone beside Email address.</p>
+      <p>After installing, reload this page and click the purple number beside Email address.</p>
       <label>Email address<input type="email" placeholder="you@example.com" autocomplete="off"></label>
       <p class="example">“Alex at example dot com”</p>
       <label>Destination<select>
