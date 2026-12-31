@@ -7,7 +7,7 @@ Fill out a form by voice. Tell uses the selected control to interpret what you s
 Run `npm start` with Python 3 installed and open [the local demo](http://127.0.0.1:4173/). No package installation is needed. Use HTTPS on other hosts. The microphone requires a secure context and browser permission.
 
 1. Select a field in the practice form. Start with Full name.
-2. The demo starts with Parakeet v3 and English. Opening the page prepares the selected model and shared 1.9 MB voice detector. Changing the engine or language immediately fetches any missing files. You can cancel the download or retry it without turning on the microphone.
+2. The demo starts with TinyASR set to English. Opening the page prepares the selected model and shared 1.9 MB voice detector. Changing the engine or language immediately fetches any missing files. You can cancel the download or retry it without turning on the microphone.
 3. Say one answer and pause. Tell reads the next field with a local English voice if available and starts listening again. An invalid answer keeps you on the current field. Escape cancels the prompt or recording.
 4. Try “skip”, “back”, “go to destination”, “Paris”, “tomorrow”, “two”, “check” or “undo”. Enter a phrase in the transcript box to test the same behavior without using the microphone. You can cancel the model download and keep typing.
 
@@ -81,16 +81,16 @@ Run `npm run test:commands` with `TELL_TEST_PACKS` to check numbered controls an
 
 ## Browser runtime comparison
 
-**Parakeet v3** is the default in both the demo and extension. Tell uses English for commands and form handling. Parakeet detects the spoken language automatically. The demo and extension restore your shared model and language before downloading any files. **TinyASR** has the smallest download and showed the first words soonest in the English browser test. **Whisper Base** used the least processing time on the travel clip and supports the most languages. **Canary Flash** showed its first words about as quickly as Whisper. Use the language menu to check which languages each model covers.
+**TinyASR** with English selected is the default in both the demo and extension. The first download includes the English pack and voice detector (35.3 MB total). The demo and extension restore your shared model and language before downloading any files. **TinyASR** has the smallest download and showed the first words soonest in the English browser test. **Whisper Base** used the least processing time on the travel clip and supports the most languages. **Canary Flash** showed its first words about as quickly as Whisper. Use the language menu to check which languages each model covers.
 
 TinyASR uses [Telegram language packs](https://huggingface.co/TelegramMessenger/TinyASR) covering 24 languages. Five engines use multilingual Q4_K_M GGUF files. Qwen uses a single multilingual Q4_K GGUF file. Weights are downloaded on selection. The [catalog](docs/engine/catalog.js) pins the revision, size and SHA-256 digest of every file.
 
 | Model | Language selection | Download | Weights |
 | --- | --- | ---: | --- |
-| TinyASR | 24 languages across packs | 31–39 MB | [Telegram](https://huggingface.co/TelegramMessenger/TinyASR) |
+| TinyASR (default) | 24 languages across packs | 31–39 MB | [Telegram](https://huggingface.co/TelegramMessenger/TinyASR) |
 | [Cohere Transcribe 2.0 Nano](https://docs.cohere.com/docs/transcribe) | 14 languages | 334.7 MB | [GGUF](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) |
 | [Whisper Base](https://huggingface.co/openai/whisper-base) | 99 languages | 58.9 MB | [GGUF](https://huggingface.co/handy-computer/whisper-base-gguf) |
-| [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (default) | Automatic, 25 languages | 485.4 MB | [GGUF](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf) |
+| [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | Automatic, 25 languages | 485.4 MB | [GGUF](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf) |
 | [Canary 180M Flash](https://huggingface.co/nvidia/canary-180m-flash) | English, French, German, Spanish | 139.2 MB | [GGUF](https://huggingface.co/handy-computer/canary-180m-flash-gguf) |
 | [Canary 1B v2](https://huggingface.co/nvidia/canary-1b-v2) | 25 languages | 735.5 MB | [GGUF](https://huggingface.co/handy-computer/canary-1b-v2-gguf) |
 | [Qwen3-ASR 0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) | 30 languages | 511.2 MB | [Q4_K GGUF](https://huggingface.co/sakasegawa/Qwen3-ASR-0.6B-GGUF) |

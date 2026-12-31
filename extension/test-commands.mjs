@@ -56,7 +56,8 @@ try {
   await page.locator('#name').press('Alt+v')
   const panel=await dock(page,worker.url(),()=>{})
   await page.waitForFunction(shown)
-  await panel.engine('blood')
+  await panel.wait(doc=>doc.querySelector('#progress').hidden)
+  if (await panel.evaluate(doc=>!doc.querySelector('#download').hidden)) await panel.click('download')
   await panel.wait(doc=>doc.querySelector('#download').hidden)
   console.log('Passed closed, open, closed and reopened number visibility without a reload.')
   await panel.evaluate(doc=>{

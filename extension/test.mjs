@@ -112,14 +112,16 @@ try {
   const panel=await opening()
   assert.ok(await panel.evaluate(doc=>doc.querySelector('#autoListen').checked))
   if (!playback) await panel.evaluate(doc=>doc.querySelector('#autoListen').click())
-  assert.deepEqual(await panel.evaluate(doc=>[doc.querySelector('#engine').value,doc.querySelector('#language').value]),['parakeet','en'])
-  // Request the TinyASR fixture while permission is still pending.
-  const beforeSelection=downloads
-  await panel.engine('blood')
+  assert.deepEqual(await panel.evaluate(doc=>[doc.querySelector('#engine').value,doc.querySelector('#language').value]),['blood','en'])
+  // A startup fetch can precede attachment to the dock's network interceptor.
   await panel.wait(doc=>doc.querySelector('#progress').hidden)
-  assert.ok(downloads>beforeSelection)
+  if (await panel.evaluate(doc=>!doc.querySelector('#download').hidden)) {
+    await panel.click('download')
+    await panel.wait(doc=>doc.querySelector('#progress').hidden)
+  }
   const preparedDownloads=downloads
-  if(playback) assert.equal(downloads-beforeSelection,2)
+  assert.ok(preparedDownloads>0)
+  if (process.env.TELL_TEST_PACKS) assert.ok(await panel.evaluate(doc=>doc.querySelector('#download').hidden))
   await setup.bringToFront()
   await permission('denied')
   await setup.reload()

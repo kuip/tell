@@ -2,6 +2,7 @@ import {allPacks, ggufFor} from './catalog.js'
 
 // Keep the pair atomic. The language preference survives a temporary switch
 // to automatic detection or an engine that doesn't support that language.
+export const defaultEngine = 'blood' // TinyASR
 const key = 'tell-selection'
 const languages = new Set(allPacks.flatMap(pack => pack.languages))
 export function selection(value) {
@@ -15,7 +16,7 @@ export function savedSelection() {
     if (saved) return saved
     const engine = localStorage.getItem('tell-engine')
     const language = localStorage.getItem('tell-lang')
-    if (engine || language) return selection({engine:engine || 'parakeet', language:language || 'en'})
+    if (engine || language) return selection({engine:engine || defaultEngine, language:language || 'en'})
   } catch { /* Storage can be disabled. */ }
 }
 

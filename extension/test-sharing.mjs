@@ -19,10 +19,6 @@ try {
   const panelUrl=new URL('panel.html',worker.url()).href
   const page=context.pages()[0]
   const panel=await context.newPage()
-  // Simulate an existing playground preference and a fresh extension.
-  await page.addInitScript(()=>{
-    if (window === top && location.origin === 'https://kuip.github.io') localStorage.setItem('tell-engine','blood')
-  })
   await context.route(/^https:/,route=>{
     const url=route.request().url()
     if(url.startsWith(site)) return route.fulfill({path:'docs/'+(url.slice(site.length)||'index.html')})
@@ -56,9 +52,11 @@ try {
     return false
   })
   await open(page,site)
+  await selected(page,'blood','en')
   assert.deepEqual(downloads.splice(0),files)
   assert.equal(await hasFiles(page),false,'the site should not store a second copy')
   await open(panel,panelUrl)
+  await selected(panel,'blood','en')
   assert.equal(await hasFiles(panel),true)
   assert.deepEqual(downloads,[])
   await page.click('#models')

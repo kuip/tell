@@ -1,5 +1,5 @@
 import {ggufFor, ggufPacks, packs, packFor, detector} from './catalog.js'
-import {selection, savedSelection, saveSelection, watchSelection} from './preferences.js'
+import {defaultEngine, selection, savedSelection, saveSelection, watchSelection} from './preferences.js'
 
 export function bindSelection(mic,describe,cancel,shared){
   const el=id=>document.getElementById(id)
@@ -10,7 +10,7 @@ export function bindSelection(mic,describe,cancel,shared){
   const saved=remote || savedSelection()
   let preferred=saved?.language || 'en'
   for(const pack of ggufPacks) engine.add(new Option(pack.title,pack.engine))
-  engine.value=saved?.engine || 'parakeet'
+  engine.value=saved?.engine || defaultEngine
   if(remote) saveSelection(remote)
   else if(saved) shared?.settings?.postMessage(saved)
 
