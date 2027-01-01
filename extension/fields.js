@@ -110,7 +110,10 @@
   function promptFor(field) {
     const name=label(field)
     const lang=field.closest('[lang]')?.lang || document.documentElement.lang
-    return {label:name,description:description(field,name),lang,...choices(field)}
+    // All multiline editors have the same speech controls. Only insertion
+    // depends on who owns the selection.
+    const type=tellEditors.kind(field) ? 'textarea' : field.type
+    return {type,label:name,description:description(field,name),lang,...choices(field)}
   }
   function spokenAnswer(field) {
     if (field.type==='checkbox') return field.indeterminate?'mixed':field.checked?'checked':'unchecked'
@@ -161,7 +164,7 @@
       if (field?.matches(fieldSelector)) announce(field)
     }
   })
-  function pick(field,{follow=false,previous=null,undone=false,navigated=false}={}) {
+  function pick(field,{follow=false,previous=null,undone=false,navigated=false,replace=false}={}) {
     if (!eligible(field)) return
     const move=previous || undone || navigated
     // Refocusing a frame discards its nested editor's selection.
@@ -173,22 +176,24 @@
     const id = token()
     const type = field.type
     const editor=tellEditors.capture(field)
-    const dictation=!!editor || (type==='textarea' && !field.form)
     const range = !editor && hasSelection.has(type) ? [field.selectionStart,field.selectionEnd] : null
     const prompt=promptFor(field)
     active = {id,field,type,editor,range,expected:editor?undefined:stateOf(field),options:prompt.options,previous,
-      replace:!dictation && navigated==='back',openingUntil:performance.now()+500}
-    send({kind:follow?'follow':'pick',target:{id,type:editor?'textarea':type,dictation,editor:editor?.mode,
+      replace:replace && !editor,openingUntil:performance.now()+500}
+    send({kind:follow?'follow':'pick',target:{id,editor:editor?.mode,
       ...prompt,min:field.min,max:field.max,advanced:!!previous,undone,navigated}})
     refresh()
     return true
   }
   const order=f=>f.tabIndex>0 ? f.tabIndex : Number.MAX_SAFE_INTEGER
+  const tabbable=f=>f.tabIndex>=0 || (!f.hasAttribute('tabindex') && f.isContentEditable)
+  const formOf=f=>'form' in f ? f.form : f.closest('form')
   function adjacentField(field,step) {
     // Re-read the live form after its change handlers have shown or hidden fields.
-    const fields=field.form ? field.form.elements : field.getRootNode().querySelectorAll('input,textarea,select')
-    const list=[...fields].filter(f=>f===field || (f.form===field.form && f.tabIndex>=0 &&
-      f.matches('input,textarea,select') && !tellEditors.kind(f) && eligible(f) && visible(f)))
+    // Editable divs don't appear in form.elements.
+    const form=formOf(field)
+    const fields=field.getRootNode().querySelectorAll(fieldSelector)
+    const list=[...fields].filter(f=>f===field || (formOf(f)===form && tabbable(f) && eligible(f) && visible(f)))
     list.sort((a,b)=>order(a)-order(b))
     const index=list.indexOf(field)
     return index<0 ? null : list[index+step]
@@ -220,7 +225,7 @@
 
   // Preserve the user's selection even after focus moves into the iframe.
   // Only the local isolated script keeps a copy of the original value.
-  function edit({id,action,value,advance,dictated}) {
+  function edit({id,action,value,advance,dictated,dictation}) {
     if (!active || active.id!==id) return {error:'Select the field again.'}
     if (action==='isFocused') {
       const {field}=active
@@ -232,19 +237,26 @@
       const next=adjacentField(field,action==='skip'?1:-1)
       if (!next) {
         if (action==='skip') return {boundary:'Already at the last field.'}
+        if (active.editor) return {boundary:'Already at the first field.'}
         active.replace=true
         return {boundary:'Already at the first field.',currentValue:spokenAnswer(field)}
       }
       // Carry only the last real edit across navigation. Moving creates no undo entry.
       const previous=active.previous || (active.undo ? active : null)
-      return pick(next,{follow:true,navigated:action,previous}) ? {moved:true} : {error:'Could not focus that field.'}
+      const replace=action==='back' && !(dictation && next.type==='textarea')
+      return pick(next,{follow:true,navigated:action,previous,replace}) ? {moved:true} : {error:'Could not focus that field.'}
     }
     const restore = action==='undo'
     const entry=restore && active.previous ? active.previous : active
     if (entry.editor) {
       const allowed=()=>entry===active && eligible(entry.field) && visible(entry.field)
       if (action!=='apply' || !allowed()) return {error:'Select the editor again.'}
-      return tellEditors.insert(entry.field,entry.editor,value,dictated,allowed)
+      const result=tellEditors.insert(entry.field,entry.editor,value,dictated,allowed)
+      if (result.ok && advance && allowed()) {
+        const following=adjacentField(entry.field,1)
+        if (following) pick(following,{follow:true,navigated:'skip'})
+      }
+      return result
     }
     const {field,type,expected,range,undo} = entry
     if (!eligible(field) || field.type!==type || !visible(field) || !unchanged(field,expected)) {
@@ -257,6 +269,9 @@
       return {currentValue:spokenAnswer(field)}
     }
     if (restore && !undo) return {error:'No edit to undo.'}
+    // Dictation can be turned on after using Back in form mode.
+    const writingText=dictation && type==='textarea'
+    if (writingText) entry.replace=false
     let next = restore ? undo.value : value
     let caret
     if (!restore && range) {
@@ -266,11 +281,14 @@
         range[1]=field.selectionEnd
       }
       const [start,end] = entry.replace ? [0,expected.length] : range
-      if (dictated && start===end) value=tellEditors.spaced(value,expected,start)
+      const replaceStop=writingText && dictated && start===end && entry.stop===start &&
+        expected[start-1]==='.' && tellEditors.replacesStop(value)
+      const left=expected.slice(0,replaceStop ? start-1 : start), right=expected.slice(end)
+      if (dictated && start===end) value=tellEditors.spaced(value,left,right)
       else if (start===expected.length && /\S$/.test(expected) && !/^\s/.test(value) &&
           !['url','tel','textarea'].includes(type)) value=' '+value
-      caret = start + value.length
-      next = expected.slice(0,start) + value + expected.slice(end)
+      caret = left.length + value.length
+      next = left + value + right
     }
     if (type==='checkbox') {
       if (!restore && (typeof value!=='boolean' || (field.required && !value))) return {retry:choices(field)}
@@ -292,7 +310,7 @@
     } else {
       if (!restore) {
         if (field.maxLength>=0 && next.length>field.maxLength) return {invalid:true,error:'That text is too long for this field.'}
-        if (field.minLength>0 && next.length<field.minLength) return {invalid:true,error:'Use at least '+field.minLength+' characters.'}
+        if (!writingText && field.minLength>0 && next.length<field.minLength) return {invalid:true,error:'Use at least '+field.minLength+' characters.'}
         const probe = field.cloneNode(false)
         probe.value = next ?? ''
         if (!probe.value || !probe.validity.valid) {
@@ -318,6 +336,7 @@
       return {invalid:true,error}
     }
     entry.undo = restore ? null : {value:expected,range}
+    entry.stop=!restore && writingText && dictated && /\S\.$/.test(value) ? caret : null
     entry.expected = applied
     entry.range = selection
     entry.previous = null
@@ -384,7 +403,7 @@
   }
   const byTab=(a,b)=>order(a)-order(b) || byPosition(a,b)
   function fieldsInOrder() {
-    return [...controls.keys()].filter(f=>(f.tabIndex>=0 || (!f.hasAttribute('tabindex') && f.isContentEditable)) &&
+    return [...controls.keys()].filter(f=>(tabbable(f) || f.type==='textarea' || tellEditors.kind(f)) &&
       eligible(f) && visible(f)).sort(byTab)
   }
   function items() {
@@ -506,7 +525,7 @@
   function focusFirst() {
     if (document.hidden || !panel) return cancelFirst()
     for (const field of fieldsInOrder()) {
-      if (pick(field,{follow:true,navigated:'first'})) return cancelFirst()
+      if (tabbable(field) && pick(field,{follow:true,navigated:'first'})) return cancelFirst()
     }
   }
   function release() {
@@ -722,7 +741,7 @@
   },true)
   document.addEventListener('focusin',e=>{
     const field=e.composedPath()[0]
-    if (!e.isTrusted || !field.matches?.(fieldSelector)) return
+    if (!e.isTrusted || !(field.matches?.(fieldSelector) || field.isContentEditable)) return
     add(field)
     refresh()
     if (field!==focused) announce(field,tabbing || (field instanceof HTMLSelectElement && pressed===field))
@@ -757,7 +776,7 @@
     }
     // Leave modified shortcuts such as HackMD's Ctrl+Alt+V to the editor.
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code==='KeyV' &&
-        field.matches?.(fieldSelector) && eligible(field)) {
+        (field.matches?.(fieldSelector) || field.isContentEditable) && eligible(field)) {
       e.preventDefault()
       pick(field)
       refresh()

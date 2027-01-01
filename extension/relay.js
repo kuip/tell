@@ -4,13 +4,15 @@ import {fieldReader} from './reader.js'
 // the microphone. With it closed, read only on a click or Tab, never on
 // autofocus or a page script moving focus.
 const reader=fieldReader(chrome.tts,()=>{})
-let focusId
+let focusId,editorFocused
 function silence() {
   focusId=null
+  editorFocused=false
   reader.stop()
 }
 chrome.storage.local.onChanged.addListener(changes=>{
   if (changes.autoRead && !changes.autoRead.newValue) silence()
+  if (editorFocused && changes.dictation && changes.dictation.newValue!==false) silence()
 })
 // Chrome tracks the toolbar toggle even when its own close button is used.
 // Give each tab a separate dock so a draft never follows a different tab.
@@ -43,10 +45,14 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       message.owner=sender.documentId
       silence()
       focusId=message.id
+      editorFocused=message.field.type==='textarea'
       chrome.tabs.sendMessage(tabId,message,route).then(async handled=>{
-        if (!handled && message.readWhenClosed && focusId===message.id) await reader.speak(message.field)
+        if (!handled && message.readWhenClosed && focusId===message.id) {
+          const silent=editorFocused && (await chrome.storage.local.get('dictation')).dictation!==false
+          if (!silent && focusId===message.id) await reader.speak(message.field)
+        }
         reply(true)
-      },()=>reply(false))
+      }).catch(()=>reply(false))
       return true
     case 'stopFocus':
       if (focusId===message.id) silence()

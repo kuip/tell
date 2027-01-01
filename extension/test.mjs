@@ -141,6 +141,9 @@ try {
   console.log('Passed first-use setup, blocked microphone, retry and return to the selected form.')
 
   await page.waitForFunction(w=>innerWidth<w-200,width)
+  assert.equal(await page.evaluate(hasNumbers),false)
+  await panel.click('dictation')
+  await page.waitForFunction(hasNumbers)
   // The number is the only dictation button. The old microphone area is clear.
   assert.deepEqual(await field('full').evaluate(e=>{
     const rect=e.getBoundingClientRect()
@@ -229,6 +232,7 @@ try {
   await clickFieldNumber(field('mail'))
   await selected('Email')
   await focused(field('mail'))
+  await panel.click('dictation')
   assert.deepEqual((await readings()).at(-1),['Email. Use a work address.','Local'])
   await panel.fill('Unfinished draft')
   await page.keyboard.press('Tab')
@@ -236,7 +240,11 @@ try {
   await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Guests')
   await page.keyboard.press('Tab')
   await focused(field('notes'))
-  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Notes. Write a short comment.')
+  // A pending draft keeps its target. The separate focus reader must also
+  // skip a textarea reached with Tab while Dictation is on.
+  await page.waitForTimeout(200)
+  assert.equal((await readings()).at(-1),'stop')
+  assert.ok(!(await readings()).some(([text])=>text.startsWith('Notes')))
   await page.keyboard.press('Shift+Tab')
   await focused(field('guests'))
   await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Guests')
@@ -245,6 +253,7 @@ try {
   assert.deepEqual(await spoken(),[])
   await apply('Alex at example dot org.')
   await value('mail','alex@example.org')
+  await panel.click('dictation')
   await clickFieldNumber(field('guests'))
   await selected('Guests')
   assert.deepEqual((await readings()).slice(-2),['stop',['Guests','Local']])
@@ -266,8 +275,10 @@ try {
   await panel.wait(doc=>doc.querySelector('#words').value==='')
   await focused(field('notes'),[7,11])
   assert.deepEqual((await readings()).at(-1),['Notes. Write a short comment.','Local'])
-  await panel.click('autoRead')
+  await panel.click('dictation')
   assert.equal((await readings()).at(-1),'stop')
+  assert.equal(await panel.evaluate(doc=>doc.querySelector('#read').disabled),true)
+  await panel.click('autoRead')
   console.log('Passed local voice selection, field descriptions, automatic reading and interruption tests.')
   await apply('entry.\nSecond line.')
   await value('notes','Manual entry.\nSecond line.')
@@ -353,6 +364,7 @@ try {
   await panel.click('undo')
   await page.waitForFunction(()=>!document.querySelector('#confirm').checked)
   console.log('Passed spoken email example, filtered and changed options, retry, undo and date-time step validation.')
+  await panel.click('dictation')
   await page.evaluate(()=>{
     const el=document.createElement('input')
     el.id='live'
@@ -408,6 +420,9 @@ try {
   await nestedPanel.fill('Subframe')
   await nestedPanel.click('insert')
   await child.waitForFunction(()=>document.querySelector('#child').value==='Subframe')
+  await nestedPanel.click('dictation')
+  await page.waitForFunction(()=>!document.querySelector('html > div'))
+  await child.waitForFunction(()=>!document.querySelector('html > div'))
   const optionsOpened=context.waitForEvent('page')
   await nestedPanel.click('settings')
   const options=await optionsOpened
@@ -428,8 +443,18 @@ try {
   await expectSpeech('Email. Use a work address.')
   await page.keyboard.press('Shift+Tab')
   await expectSpeech('Full name. Include your middle name.')
+  const beforeEditor=await spoken()
+  await field('notes').click()
+  await page.waitForTimeout(200)
+  await page.evaluate(()=>document.body.insertAdjacentHTML('beforeend',
+    '<div id="draft" contenteditable aria-label="Draft">Unfinished note</div>'))
+  await field('draft').click()
+  await page.waitForTimeout(200)
+  assert.deepEqual(await spoken(),beforeEditor)
+  await worker.evaluate(()=>chrome.storage.local.set({dictation:false}))
   await field('notes').click()
   await expectSpeech('Notes. Write a short comment.')
+  await worker.evaluate(()=>chrome.storage.local.set({dictation:true}))
   const beforePassword=await spoken()
   await page.keyboard.press('Tab')
   await focused(field('password'))
@@ -501,13 +526,13 @@ try {
     await listening()
     await focused(field('full'))
     assert.ok(await frame.evaluate(doc=>doc.querySelector('#read').disabled))
-    await clickFieldNumber(field('mail'))
+    await field('mail').press('Alt+v')
     await frame.wait(doc=>doc.querySelector('#field').textContent==='Email')
     await listening()
     await frame.click('autoListen')
     await value('full','')
     await value('mail','alex@example.org')
-    await clickFieldNumber(field('full'))
+    await field('full').press('Alt+v')
     await frame.wait(doc=>doc.querySelector('#field').textContent==='Full name')
     async function dictate() {
       await frame.click('record')
@@ -600,6 +625,22 @@ try {
     assert.equal(await field('flexible').isChecked(),false)
     assert.equal(await page.evaluate(()=>window.events.length),beforeMoves)
     console.log('Passed skip, back, boundary prompts and automatic listening without edits.')
+    // Back usually reads the label and the previous answer. Entering a
+    // dictation editor must skip both, even with a nonempty prior answer.
+    await page.evaluate(()=>document.querySelector('#notes').insertAdjacentHTML('afterend',
+      '<input id="afterNotes" aria-label="After notes">'))
+    await frame.evaluate(doc=>{
+      doc.defaultView.readings=[]
+      doc.defaultView.commands.push('Back.')
+    })
+    await field('afterNotes').press('Alt+v')
+    await frame.wait(doc=>doc.querySelector('#field').textContent==='Notes')
+    await listening()
+    await frame.click('cancel')
+    assert.deepEqual(await frame.evaluate(doc=>doc.defaultView.readings),[])
+    await value('notes','Manual edit')
+    await field('afterNotes').evaluate(e=>e.remove())
+    console.log('Passed silent Back into a populated textarea with automatic listening.')
     await field('traveler').evaluate(input=>{
       input.addEventListener('change',()=>input.setCustomValidity(input.value==='Rejected'?'Use another name.':''))
     })

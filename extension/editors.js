@@ -8,7 +8,9 @@ const tellEditors=(()=>{
   function kind(field) {
     if (docs && field.matches(docsFrame)) return 'docs'
     if (field.matches('input,textarea,select')) return field.matches(cmInput) ? 'code' : undefined
-    if (!field.hasAttribute('contenteditable') || !field.isContentEditable || field.parentElement?.isContentEditable) return
+    // Nested markup shares its outer editing host unless the page gives
+    // the nested element its own focus target.
+    if (!field.isContentEditable || (field.parentElement?.isContentEditable && !field.hasAttribute('tabindex'))) return
     return field.matches(cmInput) ? 'code' : 'rich'
   }
   function surface(field) {
@@ -55,13 +57,38 @@ const tellEditors=(()=>{
     if (mode==='rich') return {mode,range:caret(field),expected:field.innerHTML}
     return {mode,input:mode==='docs'?docsInput(field):field,surface:surface(field)}
   }
-  // Only adjust automatically dictated phrases at a word boundary. Keep a
-  // literal edit inside a word, on a selection, or in the review box exact.
-  function spaced(value,text,offset) {
-    const left=text.charAt(offset-1), right=text.charAt(offset)
-    if ((!left || /\s/.test(left)) && /[\p{L}\p{N}]/u.test(right) && /\S$/.test(value)) return value+' '
-    if (/[\p{L}\p{N}.!?]/u.test(left) && (!right || /\s/.test(right)) && /^[\p{L}\p{N}]/u.test(value)) return ' '+value
+  const punctuation=/[,.!?…][”’"')\]]*$/u
+  const wordStart=/^[“‘"(]?[\p{L}\p{N}]/u
+  // Only replace the automatic full stop at the end of Tell's last phrase.
+  // A moved cursor or a selection always uses the user's current position.
+  function replacesStop(value) {
+    return /^[,.!?]/.test(value)
+  }
+  // Only adjust dictated speech at a boundary. A break is already a
+  // separator, including when it was the entire previous utterance.
+  function spaced(value,left,right) {
+    if (wordStart.test(value) && (punctuation.test(left) ||
+        (/[\p{L}\p{N}]$/u.test(left) && (!right || /^\s/.test(right))))) value=' '+value
+    if (wordStart.test(right) && /\S$/.test(value) &&
+        (!left || /\s$/.test(left) || punctuation.test(left) || punctuation.test(value))) value+=' '
     return value
+  }
+  // The caret can be just outside a formatting span. Look through inline
+  // markup, but don't join words across a paragraph or a line break.
+  function nearby(field,range,before) {
+    let {startContainer:node,startOffset:offset}=range
+    if (node.nodeType===Node.TEXT_NODE) {
+      const text=before ? node.data.slice(0,offset) : node.data.slice(offset)
+      if (text) return text
+    }
+    const inline=n=>n.nodeType===Node.TEXT_NODE || (n.isContentEditable && getComputedStyle(n).display==='inline')
+    let next=node.childNodes[before?offset-1:offset]
+    while (!next && node!==field && inline(node)) {
+      next=before?node.previousSibling:node.nextSibling
+      node=node.parentNode
+    }
+    while (next?.nodeType===Node.ELEMENT_NODE && inline(next)) next=before?next.lastChild:next.firstChild
+    return next?.nodeType===Node.TEXT_NODE ? next.data : ''
   }
   function paste(input,value) {
     const win=input.ownerDocument.defaultView
@@ -80,9 +107,16 @@ const tellEditors=(()=>{
       if (!input || surface(field)!==editor.surface || (editor.mode==='docs' && docsInput(field)!==input)) return changed
       input.focus({preventScroll:true})
       if (!allowed() || input.getRootNode().activeElement!==input) return changed
+      // The app owns the surrounding text. Only join successive successful
+      // dictation inserts into this same editor, never across a break.
+      if (dictated && editor.join && wordStart.test(value)) value=' '+value
+      const accepted=()=>{
+        editor.join=/\S$/.test(value)
+        return {ok:true,sent:editor.mode==='docs',undo:false}
+      }
       if (editor.mode==='docs') {
         // An accepted paste is a handoff. The document lives behind a canvas.
-        return paste(input,value) ? {ok:true,sent:true,undo:false} : declined
+        return paste(input,value) ? accepted() : declined
       }
       // CodeMirror can cancel paste even when editing is disabled.
       const code=editor.surface.querySelector('.CodeMirror-code,.cm-content')
@@ -91,7 +125,7 @@ const tellEditors=(()=>{
       changes.observe(code,{childList:true,characterData:true,subtree:true})
       try {
         paste(input,value)
-        return changes.takeRecords().length ? {ok:true,undo:false} : declined
+        return changes.takeRecords().length ? accepted() : declined
       } finally {
         changes.disconnect()
       }
@@ -99,27 +133,39 @@ const tellEditors=(()=>{
     if (field.innerHTML!==editor.expected) return changed
     const range=caret(field) || editor.range
     if (!inside(field,range)) return {error:'Place the cursor inside the editor and try again.'}
-    if (dictated && range.collapsed && range.startContainer.nodeType===Node.TEXT_NODE) {
-      value=spaced(value,range.startContainer.data,range.startOffset)
+    if (dictated && range.collapsed) {
+      if (editor.stop && editor.stop.node===range.startContainer && editor.stop.offset===range.startOffset &&
+          replacesStop(value)) range.setStart(range.startContainer,range.startOffset-1)
+      value=spaced(value,nearby(field,range,true),nearby(field,range,false))
     }
     const sel=selection(field)
     sel.removeAllRanges()
     sel.addRange(range)
-    // Let the page veto the edit. Chrome's plain-text command preserves
-    // surrounding markup and native Undo without interpreting dictated HTML.
-    if (!field.dispatchEvent(new InputEvent('beforeinput',{
-      inputType:'insertText',data:value,bubbles:true,composed:true,cancelable:true
-    }))) return declined
-    if (!allowed() || field.getRootNode().activeElement!==field || !caret(field) ||
-        field.innerHTML!==editor.expected) return changed
-    if (!document.execCommand('insertText',false,value)) return declined
-    editor.expected=field.innerHTML
+    // In rich text, Shift+Enter and Enter are distinct native edits. Passing
+    // newlines to insertText instead can split a paragraph twice.
+    const rich=dictated && field.contentEditable!=='plaintext-only'
+    const parts=rich ? value.split(/(\n\n?)/).filter(Boolean) : [value]
+    for (const part of parts) {
+      const inputType=rich && part==='\n' ? 'insertLineBreak' :
+        rich && part==='\n\n' ? 'insertParagraph' : 'insertText'
+      const data=inputType==='insertText' ? part : null
+      if (!field.dispatchEvent(new InputEvent('beforeinput',{
+        inputType,data,bubbles:true,composed:true,cancelable:true
+      }))) return declined
+      if (!allowed() || field.getRootNode().activeElement!==field || !caret(field) ||
+          field.innerHTML!==editor.expected) return changed
+      if (!document.execCommand(inputType,false,data)) return declined
+      editor.expected=field.innerHTML
+    }
     editor.range=caret(field)
+    const node=editor.range?.startContainer, offset=editor.range?.startOffset
+    editor.stop=dictated && /\S\.$/.test(value) && node?.nodeType===Node.TEXT_NODE &&
+      node.data[offset-1]==='.' ? {node,offset} : null
     return {ok:true,undo:false}
   }
   return {
     selector:'input,textarea,select,[contenteditable]'+(docs?','+docsFrame:''),
     inDocsFrame:window.frameElement?.matches(docsFrame) && docsPage(parent.location),
-    kind,surface,docsInput,watchFrame,clicked,caret,capture,insert,spaced
+    kind,surface,docsInput,watchFrame,clicked,caret,capture,insert,spaced,replacesStop
   }
 })()

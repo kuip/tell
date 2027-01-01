@@ -4,8 +4,9 @@ import {allPacks, detector, packFor} from './runtime/engine/catalog.js'
 import {stored,removePacks} from './runtime/engine/models.js'
 import {navigationCommand,parse} from './runtime/core/fields.js'
 import {browserCommand} from './runtime/core/commands.js'
+import {formatDictation} from './dictation.js'
 import {fieldReader} from './reader.js'
-import {bindAutoRead} from './settings.js'
+import {bindAutoRead,bindDictation} from './settings.js'
 import {addressBar} from './address.js'
 import {spokenAddress} from './runtime/core/address.js'
 
@@ -32,9 +33,13 @@ async function openAddress(url) {
 }
 let urlSession, setupUrl=false
 const read=el('read'), autoRead=el('autoRead'), autoListen=el('autoListen')
-let focusId
+const dictation=el('dictation')
+function dictating(field=target) {
+  return dictation.checked && field?.type==='textarea'
+}
+let focusPrompt
 const reader=fieldReader(chrome.tts,(active,error)=>{
-  if (!active) focusId=null
+  if (!active) focusPrompt=null
   read.classList.toggle('reading',active)
   read.title=active?'Stop reading':'Read field aloud'
   read.setAttribute('aria-label',read.title)
@@ -46,8 +51,9 @@ const mb = size => (size/1e6).toFixed(1)+' MB'
 const selected = () => packFor(language.value,engine.value)
 let target, page, phase='idle', undo=false, writing=false
 function request(action,value,dictated=false) {
-  const advance=action==='apply' && autoListen.checked && !target.dictation
-  return chrome.tabs.sendMessage(tabId,{kind:'edit',action,value,id:target.id,advance,dictated},{documentId:target.owner})
+  const advance=action==='apply' && autoListen.checked && !dictating()
+  const edit={kind:'edit',action,value,id:target.id,advance,dictated,dictation:dictation.checked}
+  return chrome.tabs.sendMessage(tabId,edit,{documentId:target.owner})
     .catch(()=>({error:'Select the field again.'}))
 }
 function status(text,error=false) {
@@ -58,15 +64,18 @@ function describe() {
   // Download progress and any failure already have their own status row.
   status(mic.ready ? 'Model ready · Live preview' : '')
 }
-let insertOnStop=false
+let insertOnStop=false, reviewOnSwitch=false, spokenDraft=false
 const labels={idle:'Start listening',loading:'Cancel loading',permission:'Cancel',live:'Stop listening',finishing:'Transcribing…'}
 function updateTranscript() {
   el('clear').disabled=!!urlSession||writing||!words.value
-  el('insert').disabled=!!urlSession||writing||!target||(phase!=='idle' && phase!=='live')||!words.value.trim()
+  const hasText=words.value.trim() || (dictating() && words.value.includes('\n'))
+  el('insert').disabled=!!urlSession||writing||!target||(phase!=='idle' && phase!=='live')||!hasText
 }
 function update() {
   const busy=phase!=='idle'
   for (const control of [engine,language,el('models'),words]) control.disabled=busy||writing
+  dictation.disabled=writing
+  document.querySelector('.key').hidden=dictation.checked
   if (phase==='loading' && mic.downloading) engine.disabled=language.disabled=false
   if (engine.value==='parakeet') language.disabled=true
   record.disabled=(!target && !urlSession && (!page || !!words.value && !busy))||writing||phase==='finishing'
@@ -76,7 +85,7 @@ function update() {
   urlMic.title=urlSession ? (phase==='live'?'Stop URL dictation':'Cancel URL dictation') : 'Dictate URL'
   urlMic.setAttribute('aria-label',urlMic.title)
   el('field').textContent=urlSession?'Go to URL':target?.label||(!target && busy?'Voice command':'Select a field')
-  read.disabled=!target||busy||checking
+  read.disabled=!target||busy||checking||dictating()
   updateTranscript()
   el('undo').disabled=!!urlSession||writing||!undo||(busy && !target?.advanced)
   el('cancel').hidden=!busy
@@ -87,18 +96,31 @@ function update() {
 }
 async function prompt(field,navigated=false) {
   if (!field || document.hidden || phase!=='idle') return
-  let promptField=field
-  if (navigated==='back' && !field.dictation) {
-    const answer=await request('readValue')
-    if (target!==field || document.hidden || phase!=='idle' || reader.active || writing) return
-    if (answer?.currentValue===undefined) return status(answer?.error||'Select the field again.',true)
-    promptField={...field,currentValue:answer.currentValue}
-  }
   const listen=()=>{
     if ((autoListen.checked || (navigated && navigated!=='first')) && target===field && !words.value && !el('manage').open) start()
   }
+  // Enter the editor silently, even on Back, a voice jump or form advance.
+  if (dictating(field)) return listen()
+  let promptField=field
+  if (navigated==='back' && !field.editor) {
+    const answer=await request('readValue')
+    if (target!==field || dictating(field) || document.hidden || phase!=='idle' || reader.active || writing) return
+    if (answer?.currentValue===undefined) return status(answer?.error||'Select the field again.',true)
+    promptField={...field,currentValue:answer.currentValue}
+  }
   if (navigated || field.advanced || autoRead.checked || field.choices) reader.speak(promptField,listen)
   else listen()
+}
+function fieldHint() {
+  if (!target) {
+    el('hint').textContent=dictation.checked ? 'Click an editor or press Alt+V in it.' : 'Click the number beside a field or press Alt+V in it.'
+    return
+  }
+  el('hint').textContent=target.choices ? 'Options: '+target.choices :
+    target.type==='number' ? numberHint() :
+    target.type==='email' ? 'Try “alex at example dot com”.' :
+    dictating() ? 'Say “comma”, “period”, “question mark”, “exclamation mark”, “new line” or “new paragraph”.' :
+    'With automatic listening on, pause to insert. Stop to review.'
 }
 function changeTarget(next) {
   if (!next || next.id===target?.id) return
@@ -112,12 +134,7 @@ function changeTarget(next) {
   target=next
   writing=false
   undo=!!next.advanced
-  el('hint').textContent=next.choices ? 'Options: '+next.choices :
-    next.type==='number' ? numberHint() :
-    next.type==='email' ? 'Try “alex at example dot com”.' :
-    next.editor ? 'Dictate at the cursor. Use Undo in the editor to reverse an edit.' :
-    next.dictation ? 'Pause to insert at the cursor and keep listening. Stop to review.' :
-    'With automatic listening on, pause to insert. Stop to review.'
+  fieldHint()
   update()
   if (next.undone) status('Edit undone')
   else {
@@ -132,7 +149,7 @@ function clearTarget() {
   if (phase!=='idle') mic.cancel()
   target=null
   writing=undo=insertOnStop=false
-  el('hint').textContent='Click the number beside a field or press Alt+V in it.'
+  fieldHint()
   el('permission').hidden=true
   status(landing ? 'Waiting for the first field…' : 'The page changed. Select a field again.')
   update()
@@ -226,7 +243,8 @@ async function apply(action,paused=false) {
   const id=target.id
   writing=true
   update()
-  const answer=await request(action,value,paused && target.type==='textarea')
+  const dictated=target.type==='textarea' && (paused || (spokenDraft && dictating()))
+  const answer=await request(action,value,dictated)
   if (target?.id!==id) return
   writing=false
   if (answer?.ok) {
@@ -242,11 +260,11 @@ async function apply(action,paused=false) {
     retry(answer.error)
   } else status(answer?.error||'Select the field again.',true)
   update()
-  if (answer?.ok && paused && target.dictation && autoListen.checked && !document.hidden &&
+  if (answer?.ok && paused && dictating() && autoListen.checked && !document.hidden &&
       !el('manage').open && document.activeElement!==url) {
     const selection=await request('isFocused')
-    if (selection?.focused && target?.id===id && autoListen.checked && !words.value &&
-        !el('manage').open && document.activeElement!==url) start(false,false,true)
+    if (selection?.focused && target?.id===id && dictating() && autoListen.checked && !words.value &&
+        !el('manage').open && document.activeElement!==url) start()
   }
 }
 function retry(message) {
@@ -289,8 +307,7 @@ async function openSetup() {
     status('Could not open microphone setup. Try again.',true)
   }
 }
-let continuing=false
-async function start(forUrl=false,fromFocus=false,continueDictation=false) {
+async function start(forUrl=false,fromFocus=false) {
   if (checking || (!target && !forUrl && !page) || document.hidden || phase!=='idle' || writing) return
   address.cancel()
   reader.stop()
@@ -312,26 +329,29 @@ async function start(forUrl=false,fromFocus=false,continueDictation=false) {
       address.show('Preparing URL dictation…')
     }
     if (!field && !forUrl) page.postMessage({kind:'cancelFirst'})
-    continuing=continueDictation
-    mic.start(engine.value,language.value,forUrl?'address':field?.type || 'command',autoListen.checked)
+    const type=forUrl?'address':dictating(field)?'dictation':field?.type || 'command'
+    mic.start(engine.value,language.value,type,autoListen.checked)
   } finally {
     if (checking===check) checking=null
     update()
   }
 }
+function commandHint() {
+  return dictation.checked ? 'Click an editor or say “go to example dot com”.' : 'Say “go to link 3” or “press button 2”.'
+}
 const mic=speech({
   state(next) {
     phase=next
     if (next==='loading') {
-      insertOnStop=false
+      insertOnStop=reviewOnSwitch=spokenDraft=false
       if (!urlSession) words.value=''
       el('permission').hidden=true
       status('Preparing speech model…')
     }
     if (next==='permission') status('Waiting for microphone permission…')
     if (next==='live') {
-      if (!target && !urlSession) status('Listening… Say “go to link 3” or “press button 2”.')
-      else status(autoListen.checked?'Listening… Pause after your answer.':'Listening…')
+      if (!target && !urlSession) status('Listening… '+commandHint())
+      else status(!autoListen.checked?'Listening…':dictating()?'Listening… Pause to insert and continue.':'Listening… Pause after your answer.')
     }
     if (urlSession && next==='live') address.show('Listening… Try “example dot com”.')
     if (urlSession && next==='finishing') address.show('Finishing URL…')
@@ -356,7 +376,12 @@ const mic=speech({
     updateTranscript()
   },
   result(text,pausedAfterSpeech) {
-    const browser=browserCommand(text)
+    if (reviewOnSwitch) {
+      words.value=text
+      update()
+      return status(text.trim()?'Review the transcript, then press Insert text.':'Ready to listen.')
+    }
+    const browser=(urlSession || !dictating()) && browserCommand(text)
     if (browser) return runCommand(browser)
     if (urlSession) {
       const original=urlSession.original
@@ -372,14 +397,13 @@ const mic=speech({
     if (!target) {
       words.value=''
       update()
-      if (pausedAfterSpeech && autoListen.checked) return retry('Try “go to link 3” or “press button 2”.')
-      return status('Say “go to link 3” or “press button 2”.')
+      if (pausedAfterSpeech && autoListen.checked) return retry(commandHint())
+      return status(commandHint())
     }
-    const command=!target.dictation && navigationCommand(text)
+    const command=!dictating() && navigationCommand(text)
     if (command) return navigate(command)
-    // Only app-managed editors hide the text around the cursor from Tell.
-    const join=continuing && ['code','docs'].includes(target.editor) && /^[\p{L}\p{N}]/u.test(text)
-    words.value=join ? ' '+text : text
+    spokenDraft=dictating()
+    words.value=spokenDraft ? formatDictation(text) : text
     updateTranscript()
     if (!text.trim() && pausedAfterSpeech) {
       const hint=target.type==='number' ? numberHint() : target.choices ? 'Options: '+target.choices : 'Listening again.'
@@ -387,6 +411,8 @@ const mic=speech({
     }
     if (!text.trim()) return status('No speech detected. Try again.',true)
     if (pausedAfterSpeech || insertOnStop || target.choices) apply('apply',pausedAfterSpeech)
+    else if (spokenDraft && words.value==='\n') status('Press Insert text to start a new line.')
+    else if (spokenDraft && words.value==='\n\n') status('Press Insert text to start a new paragraph.')
     else status('Review the transcript, then press Insert text.')
   },
   fail(message) {
@@ -444,8 +470,36 @@ async function showModels() {
   el('files').textContent=rows.join('\n')
   el('remove').disabled=!count
 }
+function loadListeningSettings() {
+  try {
+    autoListen.checked=localStorage.getItem('tell-auto-listen')!=='false'
+  } catch {}
+}
+function changeDictation(enabled,external) {
+  fieldHint()
+  update()
+  if (!target && !urlSession && phase==='live') status('Listening… '+commandHint())
+  // With a pending draft the focus prompt can belong to a different field.
+  if (focusPrompt && dictating(focusPrompt.field)) reader.stop()
+  if (target?.type!=='textarea' || urlSession) return
+  if (phase==='live' || phase==='finishing') {
+    // Never reinterpret a phrase already in flight as a page command.
+    reviewOnSwitch=true
+    mic.stop()
+  } else if (enabled) {
+    reader.stop()
+    if (!external && !address.pending) prompt(target)
+  }
+}
 async function init() {
-  try { autoListen.checked=localStorage.getItem('tell-auto-listen')!=='false' } catch {}
+  loadListeningSettings()
+  const overlays=new Set()
+  await bindDictation(dictation,(enabled,external)=>{
+    if (enabled) hideNumbers()
+    else showNumbers()
+    changeDictation(enabled,external)
+  })
+  fieldHint()
   const prepareSelection=bindSelection(mic,describe,cancel)
   update()
   for (let i=0; i<29; i++) {
@@ -498,35 +552,36 @@ async function init() {
     else if (autoListen.checked) listenForCommands()
     else if (phase!=='idle' || checking) cancel()
   }
-  await bindAutoRead(autoRead,enabled=>{
+  await bindAutoRead(autoRead,(enabled,external)=>{
     if (!enabled) reader.stop()
-    else if (!read.disabled) reader.speak(target)
+    else if (!external && !read.disabled) reader.speak(target)
   })
   function receive(message) {
     if (message.kind==='noFields') status('No available fields found. Start listening for a page command.')
     if (message.kind==='target') changeTarget(message.target)
     if (message.kind==='lost' && message.id===target?.id) clearTarget()
     if (message.kind==='suspend' && (reader.active || checking || phase!=='idle')) cancel()
-    if (message.kind==='focus' && !document.hidden && message.follow && autoListen.checked &&
+    if (message.kind==='focus' && !document.hidden && message.follow &&
+        (autoListen.checked || (phase==='idle' && message.field.type==='textarea')) &&
         !writing && !el('manage').open && (phase!=='idle' || !words.value)) {
       // Moving the caret in this editor should not discard speech in flight.
-      if (target?.dictation && message.selected===target.id && phase!=='idle' && !urlSession) return
+      if (dictating() && message.selected===target.id && phase!=='idle' && !urlSession) return
       chrome.tabs.sendMessage(tabId,{kind:'adopt',id:message.id},{documentId:message.owner}).catch(()=>{})
       return
     }
-    if (message.kind==='focus' && autoRead.checked && !read.disabled && !document.hidden) {
+    if (message.kind==='focus' && autoRead.checked && !dictating(message.field) &&
+        target && phase==='idle' && !checking && !document.hidden) {
       reader.stop()
-      focusId=message.id
+      focusPrompt=message
       reader.speak(message.field)
     }
-    if (message.kind==='stopFocus' && message.id===focusId) reader.stop()
+    if (message.kind==='stopFocus' && message.id===focusPrompt?.id) reader.stop()
     if (message.kind==='escape') escape()
   }
   // Overlay ports carry no edits. Closing one hides the numbers even if
   // Chrome keeps the side panel document alive in the background.
-  const overlays=new Set()
   function showNumbers(documentId) {
-    if (document.hidden) return
+    if (!page || document.hidden || dictation.checked) return
     const port=chrome.tabs.connect(tabId,{name:'tell-numbers',documentId})
     overlays.add(port)
     port.onDisconnect.addListener(()=>{
@@ -584,7 +639,7 @@ async function init() {
     else if (phase==='live') mic.stop()
     else cancel()
   }
-  words.oninput=()=>{reader.stop();update()}
+  words.oninput=()=>{spokenDraft=false;reader.stop();update()}
   el('clear').onclick=()=>{
     reader.stop()
     if (phase!=='idle') mic.cancel()
@@ -640,7 +695,7 @@ async function init() {
     waitingForVisibility=false
     if (opened) {
       if (!mic.ready && !mic.downloading) prepareSelection()
-      try {autoListen.checked=localStorage.getItem('tell-auto-listen')!=='false'} catch {}
+      loadListeningSettings()
     }
     if (el('permission').hidden) {
       if (opened) resumeListening()

@@ -66,7 +66,8 @@ dialog {padding:18px;max-height:90vh}
   textarea {min-height:124px}
 }
 
-.auto.listen {margin:10px 0 0;color:var(--label)}
+.listen {display:flex;align-items:center;flex-wrap:wrap;gap:5px 18px;margin-top:10px}
+.listen .auto {margin:0;color:var(--label)}
 .hint {overflow-wrap:anywhere}
 
 .key {display:flex;flex-wrap:wrap;gap:5px 15px;margin-top:10px;color:var(--label);font-size:12px}
@@ -80,7 +81,7 @@ dialog {padding:18px;max-height:90vh}
 @media(max-height:910px) {
   :root {--gap:clamp(3px,5vh - 30px,16px)}
   header,footer,main {padding-block:var(--gap)}
-  .auto.listen,.key {margin-top:min(10px,var(--gap))}
+  .listen,.key {margin-top:min(10px,var(--gap))}
   .status {margin:2px 0 var(--gap)}
   .model-transfer,#permission {margin-block:0 var(--gap)}
   .model-transfer .row {flex-wrap:nowrap}

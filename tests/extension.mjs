@@ -3,8 +3,35 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runtimeFiles} from '../extension/assets.mjs'
 import {fieldReader,systemVoice} from '../extension/reader.js'
+import {formatDictation} from '../extension/dictation.js'
 import {browserCommand} from '../docs/core/commands.js'
 import {spokenAddress,webAddress} from '../docs/core/address.js'
+
+test('dictation formats standalone and inline breaks without adding spaces to new lines',()=>{
+  for (const phrase of ['New line.', 'NEW LINE!', 'newline', ' new-line ']) {
+    assert.equal(formatDictation(phrase),'\n')
+  }
+  assert.equal(formatDictation('New paragraph.'),'\n\n')
+  assert.equal(formatDictation('One, new line, two. New paragraph! Three.'),'One\ntwo.\n\nThree.')
+  assert.equal(formatDictation('New line. New line. Text.'),'\n\nText.')
+  assert.equal(formatDictation('Back. Click Send. New lines and new paragraphs.'),'Back. Click Send. New lines and new paragraphs.')
+})
+
+test('dictation inserts spoken punctuation once, alone or in a phrase',()=>{
+  for (const [spoken,mark] of [['COMMA.',','],['Period.','.'],['Question mark?', '?'],['Exclamation mark!', '!']]) {
+    assert.equal(formatDictation(spoken),mark)
+  }
+  assert.equal(formatDictation('Hello, comma  world period. Are you ready? Question mark. Yes exclamation mark.'),'Hello, world. Are you ready? Yes!')
+  assert.equal(formatDictation('Hi comma new line next period new paragraph End exclamation mark.'),'Hi,\nnext.\n\nEnd!')
+  assert.equal(formatDictation('Command periods and question marks.'),'Command periods and question marks.')
+})
+
+test('dictation separates sentences and keeps decimals, domains and initials intact',()=>{
+  assert.equal(formatDictation('First.Second?Yes!  Next.'),'First. Second? Yes! Next.')
+  assert.equal(formatDictation('“Ready?”She nodded. New line. “Go!”'),'“Ready?” She nodded.\n“Go!”')
+  const original='Price 3.14. Visit example.com in the U.S.A.'
+  assert.equal(formatDictation(original),original)
+})
 
 test('address input keeps typed paths intact and expands spoken punctuation',()=>{
   assert.equal(webAddress(' ExAmple.org/Case?dash=x#Part '),'https://example.org/Case?dash=x#Part')

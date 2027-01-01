@@ -7,6 +7,13 @@ import {spokenAddress,webAddress} from '../core/address.js'
 const frame = 640
 const pause = 25
 const minActive = 2
+const breaks=['new line','new paragraph']
+function clippedBreak(word) {
+  if (!word.startsWith('new') || breaks.includes(word)) return false
+  if (breaks.some(cmd=>cmd.startsWith(word))) return true
+  const fragment=word.match(/^new [a-z]+\. ([a-z]+)$/)?.[1]
+  return fragment && breaks.some(cmd=>cmd.split(' ').some(part=>part.startsWith(fragment)))
+}
 export function answerCapture(type, language) {
   const limit=type==='address' ? 100 : 30
   // Reassess the first frames when we learn the background level. A word
@@ -97,7 +104,17 @@ export async function retryAnswer(session, text, {type,language,samples}) {
   // A faint final consonant can change "back" to "bag" or "skip" to
   // "skib". Never use a near match itself as a navigation command.
   const checkCommand=/^(ba[a-z]{1,2}|ski[a-z]?)$/.test(word) && ['en','auto'].includes(language)
-  if (word && !initial && !checkCommand && (!structured || parse({type},text)!==null)) return text
+  // At microphone startup a short "new line" can be cut to "New." or
+  // followed by a repeated fragment. Only a full second reading can act.
+  const dictating=type==='dictation' && ['en','auto'].includes(language)
+  if (dictating && /^[,.!?]$/.test(text.trim())) return text
+  const checkBreak=dictating && clippedBreak(word)
+  // A clipped "question mark" can also be the ordinary word "question".
+  // Recheck the audio at a slower speed and require both words.
+  const mark=dictating && word.match(/^(?:the )?(question|exclamation)(?: mark\.)?(?: m| ma| mar| mark)?$/)?.[1]
+  const checkMark=mark && word!==mark+' mark'
+  const checkComma=dictating && word!=='comma' && 'comma'.startsWith(word)
+  if (word && !initial && !checkCommand && !checkBreak && !checkMark && !checkComma && (!structured || parse({type},text)!==null)) return text
   let peak = 0
   for (const sample of samples) peak = Math.max(peak,Math.abs(sample))
   if (!peak) return text
@@ -107,11 +124,16 @@ export async function retryAnswer(session, text, {type,language,samples}) {
   const gain = Math.min(64,0.35/peak)
   // A single syllable may never trigger the model's voice detector.
   // Give it two copies separated by 200 ms, then try a padded single.
-  const passes = address ? [[4,1,true],[4,1]] :
+  const passes = checkMark ? [[20,0.8]] :
+    checkBreak ? [[16,1]] :
+    address ? [[4,1,true],[4,1]] :
     checkCommand ? [[16,1,true]] :
     numeric ? [[16,1,true],[4,1.15,true]] :
     checkbox ? [[4,1.15,true],[4,1,true]] :
     calendar ? [[4,1],[8,1.15]] : [[16,1,true],[4,1]]
+  // Slowing a missed short word can recover "comma". Keep the usual
+  // recovery path unless both copies agree on the punctuation command.
+  if (checkComma) passes.unshift([16,0.8,true])
   // These fields normally use different padding. Give missed commands
   // the same chance at recovery that they get in an ordinary text field.
   if (!checkCommand && (calendar || checkbox) && (!word || /^[bs]$/.test(word))) passes.push([16,1,true,true])
@@ -128,6 +150,13 @@ export async function retryAnswer(session, text, {type,language,samples}) {
     session.start(language)
     for (let i=0; i<audio.length; i+=frame) await session.push(audio.subarray(i,i+frame),false)
     const second = await session.finish()
+    if (checkMark) return normalize(second)===mark+' mark' ? second : text
+    if (checkBreak) return breaks.includes(normalize(second)) ? second : text
+    if (checkComma && speed===0.8) {
+      if (/^comma[,.!?…]*\s+comma$/i.test(normalize(second))) return 'comma'
+      if (word && !initial) return text
+      continue
+    }
     const reading = double ? repeatedText(second) : second
     if (reading && browserCommand(reading)) return word ? text : reading
     if (address) {

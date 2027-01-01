@@ -49,6 +49,29 @@ test('short text recovery uses only agreeing copies and preserves original repet
   assert.equal(results.length,0)
 })
 
+test('clipped punctuation needs a matching complete mark on a second reading',async()=>{
+  const clip={type:'dictation',language:'en',samples:new Float32Array(640*8).fill(.02)}
+  const results=['Question mark.', 'Exclamation mark.', 'Question.', 'Exclamation mark.']
+  const session={start(){},push(){},finish(){return results.shift()}}
+  assert.equal(await retryAnswer(session,'Question m.',clip),'Question mark.')
+  assert.equal(await retryAnswer(session,'Exclamation.',clip),'Exclamation mark.')
+  assert.equal(await retryAnswer(session,'Question.',clip),'Question.')
+  assert.equal(await retryAnswer(session,'Question.',clip),'Question.')
+  assert.equal(await retryAnswer({start:assert.fail},'Question.',{...clip,type:'textarea'}),'Question.')
+})
+
+test('dictation recovers a missed comma only on agreeing copies and keeps explicit symbols',async()=>{
+  const clip={type:'dictation',language:'en',samples:new Float32Array(640*8).fill(.02)}
+  const results=['Comma, comma.', 'Comma, common.', 'Comma, common.', 'Name, name.']
+  const session={start(){},push(){},finish(){return results.shift()}}
+  assert.equal(await retryAnswer(session,'',clip),'comma')
+  assert.equal(await retryAnswer(session,'Comm.',clip),'Comm.')
+  assert.equal(await retryAnswer(session,'',clip),'Name')
+  for (const text of [',','.','?','!','Comma.', 'Coma.', 'Common.']) {
+    assert.equal(await retryAnswer({start:assert.fail},text,clip),text)
+  }
+})
+
 test('checkbox recovery keeps a clear no and requires matching answers on retry',async()=>{
   const clip={type:'checkbox',language:'en',samples:new Float32Array(640*4).fill(0.01)}
   const results=['Uncheck, uncheck.', 'Yes, no.', 'Maybe, maybe.']
@@ -57,6 +80,21 @@ test('checkbox recovery keeps a clear no and requires matching answers on retry'
   assert.equal(await retryAnswer(session,'On check.',clip),'Uncheck')
   assert.equal(await retryAnswer(session,'Maybe.',clip),'Maybe.')
   assert.equal(results.length,0)
+})
+
+test('only a confirmed second reading recovers a clipped dictation break',async()=>{
+  const clip={type:'dictation',language:'en',samples:new Float32Array(640*8).fill(.02)}
+  const results=['New line.', 'New paragraph.', 'New York.', 'New line.']
+  const session={start(){},push(){},finish(){return results.shift()}}
+  assert.equal(await retryAnswer(session,'New.',clip),'New line.')
+  assert.equal(await retryAnswer(session,'New paragr.',clip),'New paragraph.')
+  assert.equal(await retryAnswer(session,'New.',clip),'New.')
+  assert.equal(await retryAnswer(session,'New line. line.',clip),'New line.')
+  for (const phrase of ['New York.', 'New line.', 'New paragraph.', 'New line new line.', 'New line. Next.']) {
+    assert.equal(await retryAnswer({start:assert.fail},phrase,clip),phrase)
+  }
+  assert.equal(await retryAnswer({start:assert.fail},'New.',{...clip,type:'textarea'}),'New.')
+  assert.deepEqual(results,[])
 })
 
 test('commands bypass field-specific retries and can recover without a preview',async()=>{

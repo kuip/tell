@@ -26,8 +26,11 @@
       </button>
     </div>
     <p id="readError" role="status" hidden></p>
-    <label class="auto listen"><input type="checkbox" role="switch" id="autoListen" checked>Listen automatically</label>
-    <div class="key" aria-label="Page numbers">
+    <div class="listen">
+      <label class="auto"><input type="checkbox" role="switch" id="autoListen" checked>Listen automatically</label>
+      <label class="auto" title="Dictate text and punctuation without prompts in text areas and editable blocks. Turn off for page numbers and form navigation."><input type="checkbox" role="switch" id="dictation" checked disabled>Dictation</label>
+    </div>
+    <div class="key" aria-label="Page numbers" hidden>
       <span title="Go to field 1"><b>1</b> Fields</span>
       <span title="Go to link 1"><b>1</b> Links</span>
       <span title="Press button 2"><b>1</b> Buttons</span>

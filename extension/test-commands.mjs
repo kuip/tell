@@ -47,6 +47,16 @@ try {
   }
   await page.locator('#name').press('Alt+v')
   const first=await dock(page,worker.url(),()=>{})
+  const keyVisible=doc=>doc.querySelector('.key').getClientRects().length>0
+  assert.equal(await first.evaluate(keyVisible),false)
+  assert.equal(await page.evaluate(shown),false)
+  await first.click('dictation')
+  assert.equal(await first.evaluate(keyVisible),true)
+  await page.waitForFunction(shown)
+  await first.click('dictation')
+  await page.waitForFunction(()=>!document.querySelector('html > div'))
+  assert.equal(await first.evaluate(keyVisible),false)
+  await first.click('dictation')
   await page.waitForFunction(shown)
   await first.close()
   await page.waitForFunction(()=>!document.querySelector('html > div'))
