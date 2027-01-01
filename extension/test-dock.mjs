@@ -79,6 +79,13 @@ export async function dock(page,extensionUrl,onDownload,tabId) {
   await wait(doc=>doc?.querySelector('#record')?.disabled===false && !doc.hidden && doc.defaultView.innerWidth>200)
   // The native panel slides into place before it accepts pointer input.
   await delay(300)
+  const select=(id,value)=>evaluate((doc,[id,value])=>{
+    const field=doc.getElementById(id)
+    if (field.disabled) throw Error(id+' is disabled')
+    field.value=value
+    if (field.value!==value) throw Error('Missing '+id+' option '+value)
+    field.dispatchEvent(new doc.defaultView.Event('change',{bubbles:true}))
+  },[id,value])
   return {evaluate,wait,click,
     colorScheme:value=>send('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value}]}),
     fill:text=>evaluate((doc,text)=>{
@@ -86,11 +93,8 @@ export async function dock(page,extensionUrl,onDownload,tabId) {
       field.value=text
       field.dispatchEvent(new Event('input'))
     },text),
-    engine:name=>evaluate((doc,name)=>{
-      const field=doc.getElementById('engine')
-      field.value=name
-      field.dispatchEvent(new Event('change'))
-    },name),
+    engine:name=>select('engine',name),
+    mode:name=>select('mode',name),
     close:()=>evaluate(doc=>{setTimeout(()=>doc.getElementById('close').click(),50)})
   }
 }

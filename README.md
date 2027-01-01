@@ -21,33 +21,55 @@ The WASM binaries and WebGPU shaders ship with the site. The browser downloads t
 
 ## Chrome extension
 
-The [Chrome extension guide](docs/extension.html) includes installation steps and a practice form. With the panel open and **Dictation** off, Tell adds a purple number beside editable inputs, textareas, rich-text editors and native selects. The same seven engines, language options, live previews and model manager run in an iframe in [Chrome’s side panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel). Opening Tell narrows the webpage, including fixed headers and full-width forms. Closing it restores the available width. Chrome controls the side and width. To keep the form on the left, choose **Right** in [Settings → Appearance → Side panel](https://support.google.com/chrome/answer/13156494?hl=en).
+The [Chrome extension guide](docs/extension.html) includes installation steps and a practice form. In **Navigation** mode with the panel open, Tell adds a purple number beside editable inputs, textareas, rich-text editors and native selects. The same seven engines, language options, live previews and model manager run in an iframe in [Chrome’s side panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel). Opening Tell narrows the webpage, including fixed headers and full-width forms. Closing it restores the available width. Chrome controls the side and width. To keep the form on the left, choose **Right** in [Settings → Appearance → Side panel](https://support.google.com/chrome/answer/13156494?hl=en).
+
+Choose **Navigation**, **Dictation** or **Chat** from **Mode**. While Tell is listening, say **“change to mode navigation”**, **“change to mode dictation”** or **“change to mode chat”** on its own. The command takes priority over form answers and dictated text. Tell remembers your choice. New installations start in Navigation. An explicitly enabled Dictation switch carries over from an older version.
+
+### Fill a form in Navigation
 
 1. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select [`extension/`](extension/). The folder includes the runtime and styles. For an existing installation, update the same directory and click **Reload** on Tell. See [Chrome’s installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked).
-2. Reload a form. Click Tell’s toolbar icon to show or hide the panel. Click a field to select it, or turn off **Dictation** and click its number. You can also press **Alt+V** in a field to open Tell and select it. Tell preserves any text selection for replacement. If the site replaces the field while resizing, the panel stays open and asks you to select the field again.
+2. Reload a form. Click Tell’s toolbar icon to show or hide the panel. In **Navigation**, click a field or its number. You can also press **Alt+V** in a field to open Tell and select it. Tell preserves any text selection for replacement. If the site replaces the field while resizing, the panel stays open and asks you to select the field again.
 3. **Listen automatically** is on by default. Choose **Allow** in the first-use microphone setup tab, then **Return to form**. Tell prepares the selected model when the panel opens and starts listening once the microphone is allowed and the model is ready. With Tell open, click or Tab into another field to dictate there. Turn off **Listen automatically** to choose the engine and language and start recordings manually.
 4. Say your answer once, even if it’s a single word. With automatic listening on, Tell applies the final transcript after about a second of silence. For longer dictation with pauses, turn off **Listen automatically**. For text, **Stop listening** leaves the transcript in the panel for review. Edit it or type your own text, then choose **Insert text**.
 5. In a number field such as Travelers, say “two” and pause to enter 2 automatically. Tell checks the allowed range and step. For a native select, date, time, local date and time, month or week, wait for the choices, say an answer and pause. Say a label or “option two” for a list. “Today” and “now” both use the current local date. A date-time field also gets the current hour and minute. For a specific time, try “next Friday at two thirty PM”. Tell checks the field’s current options and constraints before applying the final answer. If it doesn’t match, Tell repeats the answer and choices and listens again on the same field. In manual mode use **Stop listening** to finish and **Start listening** to retry.
-6. With **Listen automatically** on, a valid answer moves focus to the next supported field in the same form. Tell reads the next field’s label before listening, except in textareas and editable blocks with **Dictation** on. There it listens silently and keeps the cursor in place. An invalid answer keeps focus on the same field for another try. Tell stops at the end without submitting.
+6. With **Listen automatically** on, a valid answer moves focus to the next supported field in the same form. Tell reads the next field’s label before listening. An invalid answer keeps focus on the same field for another try. Tell stops at the end without submitting.
 7. For a checkbox, say “yes”, “checked” or “on” to select it and “no”, “unchecked” or “off” to clear it. A required checkbox must be checked to continue.
 8. **Clear** discards the transcript and stops any active recording. **Undo** reverses the last answer, including after an automatic move to the next field. **Escape** or switching fields cancels an unfinished recording.
 9. Say **“back”** to hear the previous field and its current value. A new answer replaces the entire value. Say **“skip”** to keep it and move forward. At either end of the form Tell stays on the current field.
 
 ### Dictate at the cursor
 
-Click where the text should go or select the words to replace. Press **Alt+V** (**Option+V** on Mac) to open Tell. **Dictation** is on by default for all writable textareas and editable text blocks, including those inside forms. Tell inserts phrases like “back” and “click Send” as text. Switch **Dictation** off to use voice commands and advance through the form. Tell remembers the setting.
+Click where the text should go or select the words to replace. Press **Alt+V** (**Option+V** on Mac) to open Tell. Choose **Dictation** for writable textareas and editable blocks, including those inside forms. Tell inserts phrases like “back”, “page down” and “click Send” as text. Choose **Navigation** to advance through a form.
 
 Say **“comma”**, **“period”**, **“question mark”** or **“exclamation mark”** to insert punctuation at the cursor. For example, “Hello comma world exclamation mark” gives “Hello, world!” With TinyASR, saying “comma” within the phrase works more reliably than saying it alone.
 
 Say **“new line”** for a line break or **“new paragraph”** for a new paragraph, on its own or within a phrase. In plain text and Markdown, a new paragraph leaves a blank line. In rich text, Tell uses the editor’s line break and paragraph actions. Tell adds a space between sentences. To insert the words “new line” literally, type them into the transcript.
 
-With **Dictation** on, Tell skips the editor’s name, instructions and contents, even with **Auto-read** on or when you say “back” from another field. With **Listen automatically** on, Tell starts listening immediately. Each pause inserts a phrase and starts listening again at the cursor. Press **Esc** to stop. With automatic listening off, click **Start listening**, then **Stop listening** to review. Switching **Dictation** during a recording also leaves the phrase for review.
+In **Dictation**, Tell skips the editor’s name, instructions and contents, even with **Auto-read** on. With **Listen automatically** on, Tell starts listening immediately. Each pause inserts a phrase and starts listening again at the cursor. Press **Esc** to stop. With automatic listening off, click **Start listening**, then **Stop listening** to review. Changing the mode from the dropdown while a transcript is visible leaves it for review.
 
 In HackMD, place the cursor on the Markdown side in Edit or Both mode. In Google Docs, click inside the document in editing mode. Tell [sends plain text](extension/editors.js) to these editors through their paste handlers without changing the system clipboard. Check the first insertion in Google Docs, since Tell cannot verify the resulting document text. If the editor declines a paste, the transcript stays available to copy. Use the editor’s own **Undo** for rich text, HackMD and Google Docs.
 
+### Chat by voice
+
+Tell switches to **Chat** automatically when you open it on [ChatGPT](https://chatgpt.com/) or load ChatGPT with Tell open. You can override the mode on that page by voice or dropdown. Your preferred mode for other sites stays the same. On other chat sites, choose **Chat**. Tell looks for the message box. If needed, click it.
+
+With **Listen automatically** on, dictate one or more phrases, pausing after each. Check the draft, pause, say **“Send”** by itself, then pause again for about a second. Tell accepts both **“Send.”** and **“Send...”**. “Please send this” and “Hello, send” stay in the draft. With manual listening, stop after the pause. A preview, typed transcript or replacement that says “Send” cannot send the message.
+
+Tell activates a single enabled Send button associated with the message box. You can also click **Send** in Tell to submit the draft already in the chat box. The speaker beside the chat name reads the latest reply again. On supported pages, Tell reads new replies in a local voice even if you sent the prompt yourself. It pauses the microphone during playback and resumes automatic listening afterward. Press **Esc** to stop playback. Leave ChatGPT’s own Voice off when using Tell. The website receives your text through its usual composer.
+
+If you update the extension while a conversation is open, save any draft and reload the page to reconnect Tell.
+
+The [chat adapter](extension/chat.js) recognizes ChatGPT-style author markers and common chat logs. It skips existing history and identified outgoing messages. Sites vary in how they mark message authors and streaming. Where a completion signal is missing, Tell waits for the text to settle. Check the draft and use the site’s controls if Tell cannot identify the composer or Send button.
+
+### Word and phrase mappings
+
+Open **Settings** and enter **What Tell heard** and **Replace with**. Choose **All models** or one model, then **Add mapping**. Leave the replacement empty to remove a phrase. Edit a row directly, move it with the arrows, or use the trash button to remove it. Changes save locally and apply in open panels.
+
+Rules match whole words or phrases regardless of capitalization. Tell applies each matching rule once in list order to final speech before commands and formatting. For example, a TinyASR rule changing “chat gee pee tee” to “chat GPT” can feed an **All models** rule changing “chat GPT” to “ChatGPT”. The model used for the recording controls which rules apply. Use **Anywhere** to replace words inside a sentence. **On its own** matches a complete utterance in any mode. **Navigation only** matches a complete utterance in Navigation. TinyASR starts with five editable rules. Three correct “change the mode” for the mode names. Two treat the isolated phrases “pay job” and “put a job” as “page up” in Navigation. Remove those rules if you use those phrases as form answers. Explicit mode commands take priority. A mapping cannot trigger the spoken Send command.
+
 ### Navigate by voice
 
-Open the Tell panel and turn off **Dictation** to show field, link and button numbers. Turning **Dictation** on hides the numbers and their key. Each group starts at 1. With **Listen automatically** on, Tell listens for commands as soon as you open the panel, even without a selected input. Wait for **Listening…** and say “go to link 3” or “press button 2”. Closing the panel stops listening and hides all three groups.
+Choose **Navigation** to show field, link and button numbers. Say **“page down”** or **“page up”** to move one screen at a time. The other modes hide the numbers and their key. Each group starts at 1. With **Listen automatically** on, Tell listens for commands as soon as you open the panel, even without a selected input. Wait for **Listening…** and say “go to link 3” or “press button 2”. Closing the panel stops listening and hides all three groups.
 
 | Pages show | Say | Result |
 | --- | --- | --- |
@@ -55,19 +77,19 @@ Open the Tell panel and turn off **Dictation** to show field, link and button nu
 | Teal links | “Go to link six” or “go to the first link, new tab” | Follow the link or open it in a new tab. |
 | Amber buttons | “Press button 2”, “click Send”, “press Reset button” or “tap Undo” | Activate the button. Use a number if the name is ambiguous. |
 
-Outside literal dictation, Tell treats phrases beginning with “go to” as navigation, including “go to example dot com”. Only a final transcript can trigger a command. A button can submit or reset the form immediately. If no page button matches “tap Undo”, Tell uses its own Undo when available.
+In Navigation, Tell treats phrases beginning with “go to” as navigation, including “go to example dot com”. Only a final transcript can trigger a command. A button can submit or reset the form immediately. If no page button matches “tap Undo”, Tell uses its own Undo when available.
 
 ### Open a website
 
 Type, paste or dictate an address in **Go to URL** below the transcript controls. Say “example dot com” or “example dot com slash help”. Only a final transcript or a typed edit starts the two-second wait. Each edit restarts it. Press **Escape** to cancel. Tell opens HTTP and HTTPS addresses in the panel’s current tab and defaults to HTTPS. TinyASR uses its local WASM decoder for URL dictation.
 
-After the page loads, Tell focuses the first available field in tab order. With **Listen automatically** on, the microphone starts after the prompt or immediately for a dictation editor. Tell waits up to ten seconds for a form to appear. Opening a page outside **Go to URL** does not start this sequence.
+In Navigation, Tell focuses the first available field in tab order after the page loads. With **Listen automatically** on, the microphone starts after the prompt. Tell waits up to ten seconds for a form to appear. Opening a page outside **Go to URL** does not start this sequence.
 
 ### Hear a field description
 
 Open the gear in the Tell panel or choose **Extension options** in Chrome. Turn on **Auto-read fields on focus** to hear field labels and instructions as you click, Tab or Shift+Tab between supported controls. The **Auto-read** shortcut in the panel controls the same setting. Tell saves it locally and leaves it off on new installs.
 
-With the panel closed, Auto-read waits for a click or Tab. Loading a page or having a site focus a field stays silent. A draft waiting for review stays with its field until you insert or clear it, or explicitly choose another field’s number or press **Alt+V**. Click the speaker beside the field name to read it on demand or stop playback. **Dictation** silences both Auto-read and the speaker button for textareas and editable blocks.
+With the panel closed, Auto-read waits for a click or Tab. Loading a page or having a site focus a field stays silent. A draft waiting for review stays with its field until you insert or clear it, or explicitly choose another field’s number or press **Alt+V**. Click the speaker beside the field name to read it on demand or stop playback. Field prompts run only in Navigation. Chat reads replies independently of this setting.
 
 Tell uses [Chrome’s text-to-speech API](https://developer.chrome.com/docs/extensions/reference/api/tts) with local system voices. It tries to match the field or page language. It reads the field label and linked help text (`aria-describedby` or `aria-description`), falling back to the title or placeholder. It reads the current value only when you say “back” or “previous field”. For lists it announces the available option labels. For dates and times it reads short lists of allowed values or describes the range and step. If no local voice is available, you can still dictate.
 
@@ -77,13 +99,15 @@ If access is blocked, open **Chrome microphone settings** in the setup tab. [All
 
 The extension runs on HTTP and HTTPS pages where Chrome permits it, including embedded forms. It supports text, search, telephone, URL, email, number, date, time, local date and time, month and week inputs, textareas, checkboxes and native select menus. Passwords, disabled or read-only fields and controls marked for one-time codes or payment cards are excluded. Chrome internal pages and closed shadow roots can limit functionality.
 
-The [content script](extension/fields.js) keeps the selection and undo value in the form’s document. The [relay](extension/relay.js) opens a tab-specific dock. The [panel](extension/panel.js) sends the final text to the selected document through Chrome’s extension messaging API. The extension checks for intervening edits, dispatches input and change events, and never submits a form. Recognition runs locally with verified weights downloaded from Hugging Face on demand. Audio and drafts stay in the panel.
+The [content script](extension/fields.js) keeps the selection and undo value in the form’s document. The [relay](extension/relay.js) opens a tab-specific dock. The [panel](extension/panel.js) sends the final text to the selected document through Chrome’s extension messaging API. The extension checks for intervening edits and dispatches input and change events. Filling fields stops at the end of a form. Explicit button commands and Chat’s “Send.” can submit content. Recognition runs locally with verified weights downloaded from Hugging Face on demand. Audio stays on the device. Sites can see text inserted into their fields.
 
 The [Tell playground](https://kuip.github.io/tell/) and extension share verified models in the same regular Chrome profile. Changing the model or language in either interface updates the other. If their saved settings differ on first connection, the extension’s selection takes precedence. An active recording finishes with its original model and language. The playground uses the extension’s cache even when the panel is closed. If a model was downloaded on the website before you installed the extension, select it on the playground once after installation to import it locally. The original page copy stays available until removed. The playground’s Models dialog shows the storage locations. Remove shared files through **Manage models** in the extension. Without the extension, the playground continues to use its own cache.
 
 The [storage frame](extension/models.js) accepts requests from the Tell playground for specific model hashes in the bundled catalog. The extension verifies imported files before saving them, and the playground verifies the bytes it receives. Both interfaces use a per-file lock to prevent simultaneous downloads. To test sharing, set `TELL_TEST_PACKS` to the TinyASR fixture directory and run `npm run test:sharing`. Set `TELL_TEST_GGUF` to include the multi-part Parakeet test.
 
 ### Extension build and tests
+
+Run `npm run test:modes` for an offline Chrome panel test with simulated speech and chat pages. Run `npm run test:mappings` for the Settings editor, persistence and ordering.
 
 Edit shared styles and speech code in `docs/`. Run `npm run build:extension` with Node.js 22 or newer to refresh `extension/runtime/` and create the distribution folder `build/tell-chrome/`. The build needs no package installation. With the zip utility available, run `npm run package:extension` to also create `build/tell-chrome.zip` and the copy served by the guide in `docs/`. The Pages workflow runs this packaging step before publishing. The unit tests check that the bundled assets match the originals.
 

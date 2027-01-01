@@ -141,8 +141,7 @@ try {
   console.log('Passed first-use setup, blocked microphone, retry and return to the selected form.')
 
   await page.waitForFunction(w=>innerWidth<w-200,width)
-  assert.equal(await page.evaluate(hasNumbers),false)
-  await panel.click('dictation')
+  assert.equal(await panel.evaluate(doc=>doc.querySelector('#mode').value),'navigation')
   await page.waitForFunction(hasNumbers)
   // The number is the only dictation button. The old microphone area is clear.
   assert.deepEqual(await field('full').evaluate(e=>{
@@ -232,7 +231,6 @@ try {
   await clickFieldNumber(field('mail'))
   await selected('Email')
   await focused(field('mail'))
-  await panel.click('dictation')
   assert.deepEqual((await readings()).at(-1),['Email. Use a work address.','Local'])
   await panel.fill('Unfinished draft')
   await page.keyboard.press('Tab')
@@ -240,11 +238,8 @@ try {
   await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Guests')
   await page.keyboard.press('Tab')
   await focused(field('notes'))
-  // A pending draft keeps its target. The separate focus reader must also
-  // skip a textarea reached with Tab while Dictation is on.
-  await page.waitForTimeout(200)
-  assert.equal((await readings()).at(-1),'stop')
-  assert.ok(!(await readings()).some(([text])=>text.startsWith('Notes')))
+  // A pending draft keeps its target while the focus reader follows Tab.
+  await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Notes. Write a short comment.')
   await page.keyboard.press('Shift+Tab')
   await focused(field('guests'))
   await panel.wait(doc=>doc.defaultView.readings.at(-1)[0]==='Guests')
@@ -253,7 +248,6 @@ try {
   assert.deepEqual(await spoken(),[])
   await apply('Alex at example dot org.')
   await value('mail','alex@example.org')
-  await panel.click('dictation')
   await clickFieldNumber(field('guests'))
   await selected('Guests')
   assert.deepEqual((await readings()).slice(-2),['stop',['Guests','Local']])
@@ -275,7 +269,7 @@ try {
   await panel.wait(doc=>doc.querySelector('#words').value==='')
   await focused(field('notes'),[7,11])
   assert.deepEqual((await readings()).at(-1),['Notes. Write a short comment.','Local'])
-  await panel.click('dictation')
+  await panel.mode('dictation')
   assert.equal((await readings()).at(-1),'stop')
   assert.equal(await panel.evaluate(doc=>doc.querySelector('#read').disabled),true)
   await panel.click('autoRead')
@@ -284,6 +278,8 @@ try {
   await value('notes','Manual entry.\nSecond line.')
   await panel.click('undo')
   await value('notes','Manual edit')
+  await panel.mode('navigation')
+  await page.waitForFunction(hasNumbers)
   // Simulate natural speech completion, including the pause between
   // the field label and the example. Don't use the machine's speakers.
   await panel.evaluate(doc=>{
@@ -364,7 +360,6 @@ try {
   await panel.click('undo')
   await page.waitForFunction(()=>!document.querySelector('#confirm').checked)
   console.log('Passed spoken email example, filtered and changed options, retry, undo and date-time step validation.')
-  await panel.click('dictation')
   await page.evaluate(()=>{
     const el=document.createElement('input')
     el.id='live'
@@ -420,7 +415,7 @@ try {
   await nestedPanel.fill('Subframe')
   await nestedPanel.click('insert')
   await child.waitForFunction(()=>document.querySelector('#child').value==='Subframe')
-  await nestedPanel.click('dictation')
+  await nestedPanel.mode('dictation')
   await page.waitForFunction(()=>!document.querySelector('html > div'))
   await child.waitForFunction(()=>!document.querySelector('html > div'))
   const optionsOpened=context.waitForEvent('page')
@@ -437,13 +432,18 @@ try {
   await restored()
   assert.equal(await page.evaluate(hasNumbers),false)
   assert.equal(await child.evaluate(hasNumbers),false)
+  const setMode=mode=>worker.evaluate(mode=>chrome.storage.local.set({mode}),mode)
+  await setMode('navigation')
   await field('full').click()
   await expectSpeech('Full name. Include your middle name.')
   await page.keyboard.press('Tab')
   await expectSpeech('Email. Use a work address.')
   await page.keyboard.press('Shift+Tab')
   await expectSpeech('Full name. Include your middle name.')
+  await setMode('dictation')
   const beforeEditor=await spoken()
+  await field('mail').click()
+  await page.waitForTimeout(200)
   await field('notes').click()
   await page.waitForTimeout(200)
   await page.evaluate(()=>document.body.insertAdjacentHTML('beforeend',
@@ -451,10 +451,9 @@ try {
   await field('draft').click()
   await page.waitForTimeout(200)
   assert.deepEqual(await spoken(),beforeEditor)
-  await worker.evaluate(()=>chrome.storage.local.set({dictation:false}))
+  await setMode('navigation')
   await field('notes').click()
   await expectSpeech('Notes. Write a short comment.')
-  await worker.evaluate(()=>chrome.storage.local.set({dictation:true}))
   const beforePassword=await spoken()
   await page.keyboard.press('Tab')
   await focused(field('password'))
@@ -625,8 +624,7 @@ try {
     assert.equal(await field('flexible').isChecked(),false)
     assert.equal(await page.evaluate(()=>window.events.length),beforeMoves)
     console.log('Passed skip, back, boundary prompts and automatic listening without edits.')
-    // Back usually reads the label and the previous answer. Entering a
-    // dictation editor must skip both, even with a nonempty prior answer.
+    // In Navigation, Back reads even a multiline form answer.
     await page.evaluate(()=>document.querySelector('#notes').insertAdjacentHTML('afterend',
       '<input id="afterNotes" aria-label="After notes">'))
     await frame.evaluate(doc=>{
@@ -637,10 +635,10 @@ try {
     await frame.wait(doc=>doc.querySelector('#field').textContent==='Notes')
     await listening()
     await frame.click('cancel')
-    assert.deepEqual(await frame.evaluate(doc=>doc.defaultView.readings),[])
+    assert.deepEqual(await frame.evaluate(doc=>doc.defaultView.readings),['Notes','Current value: Manual edit'])
     await value('notes','Manual edit')
     await field('afterNotes').evaluate(e=>e.remove())
-    console.log('Passed silent Back into a populated textarea with automatic listening.')
+    console.log('Passed Back into a populated textarea with automatic listening in Navigation.')
     await field('traveler').evaluate(input=>{
       input.addEventListener('change',()=>input.setCustomValidity(input.value==='Rejected'?'Use another name.':''))
     })

@@ -1,5 +1,5 @@
 import {navigationCommand,normalize,parse} from '../core/fields.js'
-import {browserCommand} from '../core/commands.js'
+import {browserCommand,modeCommand} from '../core/commands.js'
 import {spokenAddress,webAddress} from '../core/address.js'
 
 // The worklet delivers 40 ms at 16 kHz. Short answers can be over before
@@ -39,6 +39,20 @@ export function answerCapture(type, language) {
     return {type,language,samples}
   }
   return {
+    get hasSpeech() {
+      const cutoff=threshold()
+      return levels.filter(n=>n>=cutoff).length>=minActive
+    },
+    // Sending a message requires silence on both sides of a single word.
+    // Measure the original audio, never the padding added by retryAnswer.
+    isolated(afterPause=false) {
+      if (type!=='chat') return false
+      const cutoff=threshold()
+      const first=levels.findIndex(n=>n>=cutoff)
+      const last=levels.findLastIndex(n=>n>=cutoff)
+      return first>=0 && (afterPause || first>=6) && last-first<limit &&
+        levels.filter(n=>n>=cutoff).length>=minActive && levels.length-1-last>=pause
+    },
     push(chunk, rms, draft) {
       peak = Math.max(peak,rms)
       levels.push(rms)
@@ -92,7 +106,7 @@ function repeatedText(text) {
 // silence. Never substitute a speculative preview for a final transcript.
 export async function retryAnswer(session, text, {type,language,samples}) {
   // A command is valid even where an ordinary word would fail validation.
-  if (navigationCommand(text) || browserCommand(text)) return text
+  if (modeCommand(text) || navigationCommand(text) || browserCommand(text)) return text
   const calendar = ['date','datetime-local','time'].includes(type)
   const numeric = type==='number'
   const checkbox = type==='checkbox'
@@ -106,7 +120,7 @@ export async function retryAnswer(session, text, {type,language,samples}) {
   const checkCommand=/^(ba[a-z]{1,2}|ski[a-z]?)$/.test(word) && ['en','auto'].includes(language)
   // At microphone startup a short "new line" can be cut to "New." or
   // followed by a repeated fragment. Only a full second reading can act.
-  const dictating=type==='dictation' && ['en','auto'].includes(language)
+  const dictating=(type==='dictation' || type==='chat') && ['en','auto'].includes(language)
   if (dictating && /^[,.!?]$/.test(text.trim())) return text
   const checkBreak=dictating && clippedBreak(word)
   // A clipped "question mark" can also be the ordinary word "question".

@@ -1,6 +1,16 @@
 import {cardinal,normalize,parse} from './fields.js'
 import {spokenAddress,webAddress} from './address.js'
 
+// Only complete utterances reserve these words. In particular, a final
+// "send" at the end of a longer sentence belongs to the draft.
+export function modeCommand(phrase) {
+  return phrase.trim().match(/^change\s+to\s+mode[\s,:-]+(navigation|dictation|chat)[.!?…]*$/i)?.[1].toLowerCase()
+}
+
+export function chatSendCommand(phrase,isolated) {
+  return isolated===true && /^send(?:\.{3}|[.!?…])?$/i.test(phrase.trim())
+}
+
 function position(value) {
   const text=cardinal(value.replace(/^(?:number |#\s*)/,''))
   if (!/^(?:\d+|[a-z]+(?:[ -][a-z]+)?)$/.test(text)) return null
@@ -11,6 +21,8 @@ function position(value) {
 // A reserved command stays a command even when its destination is missing.
 // Keep the original path case when the destination is a spoken address.
 export function browserCommand(phrase) {
+  const scroll=normalize(phrase).match(/^page[\s-]+(up|down)$/)
+  if (scroll) return {kind:'scroll',direction:scroll[1]}
   const match=phrase.trim().match(/^(go\s+to|click|press|tap)\b[\s,:-]*(.*)$/is)
   if (!match) return null
   const go=/^go/i.test(match[1])

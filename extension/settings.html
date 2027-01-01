@@ -6,28 +6,65 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Tell · Settings</title>
   <link rel="stylesheet" href="runtime/style.css">
-  <style>
-    main {max-width:580px;margin:clamp(24px,10vh,100px) auto;padding:0 20px}
-    .brand svg {width:32px;height:32px}
-    h1 {font-size:32px;margin:30px 0 18px}
-    label {display:flex;align-items:center;justify-content:space-between;gap:14px;cursor:pointer;font-size:17px;color:inherit}
-    p {margin-top:12px;color:var(--muted);font-size:15px}
-    input[role=switch] {margin:0;flex:none;cursor:pointer;width:46px;height:26px;min-height:0;padding:3px;background:#858ca4;border:0;border-radius:20px}
-    input[role=switch]::before {content:"";display:block;background:white;width:20px;height:20px;border-radius:50%}
-    input[role=switch]:checked {background:var(--primary)}
-    input[role=switch]:checked::before {transform:translateX(20px)}
-    input[role=switch]:focus-visible {outline:3px solid var(--focus);outline-offset:3px}
-  </style>
+  <link rel="stylesheet" href="settings.css">
   <script type="module" src="settings.js"></script>
+  <script type="module" src="mapping-editor.js"></script>
 </head>
 <body>
   <main>
-    <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M4 17v7M12 10v20M20 4v32M28 12v16M36 16v7" stroke-width="5"/></svg>Tell</div>
-    <h1>Settings</h1>
+    <div class="title">
+      <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M4 17v7M12 10v20M20 4v32M28 12v16M36 16v7" stroke-width="5"/></svg>Tell</div>
+      <h1>Settings</h1>
+    </div>
     <section>
-      <label>Auto-read fields on focus<input type="checkbox" role="switch" id="readOnFocus" aria-describedby="help" disabled></label>
-      <p id="help">Hear the label and instructions when you click a field or move to it with Tab or Shift+Tab. This also works with the side panel closed.</p>
-      <p>Tell uses a local system voice and skips sensitive fields. With Dictation on, text areas and editable blocks stay silent even when the panel is closed.</p>
+      <label class="toggle">Auto-read fields on focus<input type="checkbox" role="switch" id="readOnFocus" aria-describedby="help" disabled></label>
+      <p id="help">In Navigation, hear field labels and instructions as you click or Tab through a form, even with the panel closed. Tell skips sensitive fields.</p>
+    </section>
+    <section aria-labelledby="mappingTitle">
+      <h2 id="mappingTitle">Word and phrase mappings</h2>
+      <p>Tell matches whole words and phrases in final speech, ignoring capitalization. Mappings run before commands and formatting. A replacement can’t trigger “Send.” in Chat.</p>
+      <form id="newMapping" class="mapping" autocomplete="off" spellcheck="false">
+        <label>What Tell heard
+          <input id="mappingFrom" required pattern=".*\S.*" placeholder="chat g p t" title="Enter a word or phrase">
+        </label>
+        <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18m-7-7 7 7-7 7"/></svg>
+        <label>Replace with
+          <input id="mappingTo" placeholder="ChatGPT" aria-describedby="emptyHelp">
+        </label>
+        <label>Model<select id="mappingEngine"></select></label>
+        <label>Match<select id="mappingMatch"></select></label>
+        <button id="addMapping" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add mapping
+        </button>
+      </form>
+      <p id="emptyHelp">Leave the replacement empty to remove a phrase. Choose “On its own” to match a complete utterance in any mode, or “Navigation only” for standalone page commands.</p>
+      <div class="order">
+        <h3 id="orderTitle">Processing order</h3>
+        <span id="mappingStatus" role="status"></span>
+        <button id="retryMapping" hidden>Retry</button>
+      </div>
+      <p>Tell applies each matching rule once, from top to bottom. A later rule can change an earlier replacement, even across model settings.</p>
+      <p id="noMappings" hidden>No mappings yet.</p>
+      <ol id="mappings" aria-labelledby="orderTitle"></ol>
+      <template id="mappingRow">
+        <li class="mapping">
+          <span class="position" aria-hidden="true"></span>
+          <label><span>What Tell heard</span>
+            <input name="from" required pattern=".*\S.*" autocomplete="off" spellcheck="false" title="Enter a word or phrase">
+          </label>
+          <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18m-7-7 7 7-7 7"/></svg>
+          <label><span>Replace with</span>
+            <input name="to" placeholder="Remove phrase" aria-describedby="emptyHelp" autocomplete="off" spellcheck="false">
+          </label>
+          <label><span>Model</span><select name="engine"></select></label>
+          <label><span>Match</span><select name="match"></select></label>
+          <div class="actions">
+            <button data-action="up" title="Move up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+            <button data-action="down" title="Move down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16m-7-7 7 7 7-7"/></svg></button>
+            <button data-action="remove" title="Remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button>
+          </div>
+        </li>
+      </template>
     </section>
   </main>
 </body>

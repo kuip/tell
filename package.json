@@ -9,6 +9,8 @@
     "test:editors": "node extension/test-editors.mjs",
     "test:sharing": "node extension/test-sharing.mjs",
     "test:commands": "node extension/test-commands.mjs",
+    "test:modes": "node extension/test-modes.mjs",
+    "test:mappings": "node extension/test-mappings.mjs",
     "test": "node --test tests/*.mjs",
     "start": "python3 -m http.server 4173 --bind 127.0.0.1 --directory docs"
   }

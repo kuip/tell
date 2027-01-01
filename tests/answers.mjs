@@ -6,6 +6,23 @@ import {answerCapture,retryAnswer} from '../docs/engine/answers.js'
 const capture=()=>answerCapture('date','en')
 const frame=(input,rms,draft=false)=>input.push(new Float32Array(640).fill(rms),rms,draft)
 
+test('only an isolated chat word can trigger Send, including across an automatic restart',()=>{
+  for (const lead of [0,12]) {
+    const input=answerCapture('chat','en')
+    for (let i=0;i<lead;i++) frame(input,0.001)
+    assert.equal(input.hasSpeech,false)
+    for (let i=0;i<8;i++) frame(input,0.03)
+    for (let i=0;i<24;i++) frame(input,0.001)
+    assert.equal(input.hasSpeech,true)
+    assert.equal(input.isolated(true),false)
+    assert.equal(frame(input,0.001),true)
+    assert.equal(input.isolated(),lead>0)
+    assert.equal(input.isolated(true),true)
+    frame(input,0.03)
+    assert.equal(input.isolated(true),false)
+  }
+})
+
 test('a brief word ends on a pause in every field, including without a preview',()=>{
   for (const type of ['text','search','textarea','email','url','tel','number','date','datetime-local','select-one','checkbox']) {
     const input=answerCapture(type,'en')
@@ -201,7 +218,7 @@ test('a short spoken number is recovered once and inserted as digits',async()=>{
 
 test('browser commands survive structured answer validation without a second guess',async()=>{
   for (const type of ['number','date','checkbox','address','select-one']) {
-    for (const text of ['Go to field number five.', 'Press reset button.', 'Go to link six.']) {
+    for (const text of ['Go to field number five.', 'Press reset button.', 'Go to link six.', 'Change to mode chat.']) {
       assert.equal(await retryAnswer({start:assert.fail},text,{type,language:'en',samples:new Float32Array(640).fill(.2)}),text)
     }
   }

@@ -100,7 +100,7 @@ const tellEditors=(()=>{
   }
   const changed={error:'The editor changed. Select it again before inserting.'}
   const declined={error:'Check the editor. If the text is missing, copy the transcript and paste it there.'}
-  function insert(field,editor,value,dictated,allowed) {
+  function insert(field,editor,value,dictated,allowed,composer=false) {
     if (document.hidden || kind(field)!==editor.mode || field.getRootNode().activeElement!==field) return changed
     if (editor.mode!=='rich') {
       const {input}=editor
@@ -132,12 +132,29 @@ const tellEditors=(()=>{
     }
     if (field.innerHTML!==editor.expected) return changed
     const range=caret(field) || editor.range
-    if (!inside(field,range)) return {error:'Place the cursor inside the editor and try again.'}
-    if (dictated && range.collapsed) {
+    const valid=inside(field,range)
+    if (valid && dictated && range.collapsed) {
       if (editor.stop && editor.stop.node===range.startContainer && editor.stop.offset===range.startOffset &&
           replacesStop(value)) range.setStart(range.startContainer,range.startOffset-1)
       value=spaced(value,nearby(field,range,true),nearby(field,range,false))
     }
+    // ChatGPT's empty paragraph can contain a noneditable placeholder
+    // widget and a separator image. ProseMirror owns the actual selection.
+    // Let its paste handler replace the widget without moving the DOM caret.
+    if (composer && field.matches('.ProseMirror[data-composer-markdown]') &&
+        (range?.collapsed || !valid) && !value.includes('\n')) {
+      const before=field.innerText
+      const handled=paste(field,value)
+      if (field.innerText!==before) {
+        editor.expected=field.innerHTML
+        editor.range=caret(field)
+        editor.stop=null
+        return {ok:true,undo:false}
+      }
+      if (handled) return declined
+      if (!allowed() || field.innerHTML!==editor.expected) return changed
+    }
+    if (!valid) return {error:'Place the cursor inside the editor and try again.'}
     const sel=selection(field)
     sel.removeAllRanges()
     sel.addRange(range)

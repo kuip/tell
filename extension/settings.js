@@ -39,9 +39,47 @@ export function bindAutoRead(control,onToggle=()=>{}) {
   return bindSwitch(control,'autoRead','tell-auto-read',onToggle)
 }
 
-export function bindDictation(control,onToggle) {
-  return bindSwitch(control,'dictation','tell-dictation',onToggle)
+export function savedMode({mode,dictation}) {
+  if (['navigation','dictation','chat'].includes(mode)) return mode
+  return dictation===true ? 'dictation' : 'navigation'
 }
 
-const setting=document.getElementById('readOnFocus')
+export async function bindMode(control,onChange) {
+  const storage=chrome.storage.local
+  let preferred=control.value, onChatGPT=false
+  try {
+    const settings=await storage.get(['mode','dictation'])
+    if (settings.mode===undefined && settings.dictation===undefined) {
+      settings.dictation=localStorage.getItem('tell-dictation')==='true'
+    }
+    control.value=preferred=savedMode(settings)
+    if (!settings.mode) await storage.set({mode:control.value})
+    storage.onChanged.addListener(({mode})=>{
+      if (!mode) return
+      preferred=savedMode({mode:mode.newValue})
+      if (onChatGPT || control.value===preferred) return
+      control.value=preferred
+      onChange(true)
+    })
+  } catch {
+    control.title='Could not load the saved mode.'
+  }
+  control.onchange=()=>{
+    onChange(false)
+    if (onChatGPT) return
+    preferred=control.value
+    storage.set({mode:preferred}).catch(()=>{
+      control.title='Could not save this mode.'
+    })
+  }
+  control.disabled=false
+  // Only a new top-level document selects the site default. Explicit mode
+  // changes on ChatGPT last for this visit and leave other tabs alone.
+  return chatGPT=>{
+    onChatGPT=chatGPT
+    control.value=chatGPT?'chat':preferred
+  }
+}
+
+const setting=globalThis.document?.getElementById('readOnFocus')
 if (setting) bindAutoRead(setting)

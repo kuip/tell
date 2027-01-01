@@ -1,11 +1,16 @@
 (() => {
   // The parent handles the Docs input frame alongside its visible editor.
   if (tellEditors.inDocsFrame) return
+  const {chatGPT,draftText}=tellChat
   const {selector:fieldSelector}=tellEditors
   const types = new Set(['text','search','email','url','tel','number','date','time','month','week','datetime-local','textarea','select-one','select-multiple','checkbox'])
   const hasSelection = new Set(['text','search','tel','url','textarea'])
   const token = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), n=>n.toString(16).padStart(8,'0')).join('')
-  const send = data => chrome.runtime.sendMessage(data).catch(()=>({error:'Reload this page to reconnect Tell.'}))
+  async function send(data) {
+    // Chrome can retire the old scripts while updating an unpacked extension.
+    try {return await chrome.runtime.sendMessage(data)}
+    catch {return {error:'Reload this page to reconnect Tell.'}}
+  }
   function eligible(field) {
     const editor=tellEditors.kind(field)
     const surface=editor==='docs' ? tellEditors.surface(field) : field
@@ -123,7 +128,7 @@
     return calendars[field.type] ? spokenValue(field.value) : clean(field.value)
   }
 
-  let active, panel, current
+  let active, panel, current, chat
   let autoRead=false, focusTimer, focused, announced
   // For a focused editor inside an iframe, Chrome reports the frame as
   // activeElement but only the input in its document matches :focus.
@@ -166,10 +171,11 @@
   })
   function pick(field,{follow=false,previous=null,undone=false,navigated=false,replace=false}={}) {
     if (!eligible(field)) return
+    if (chat && !isComposer(field)) return
     const move=previous || undone || navigated
     // Refocusing a frame discards its nested editor's selection.
     if (!hasFocus(field)) field.focus({preventScroll:!move})
-    if (!eligible(field) || (move && !hasFocus(field))) return
+    if (!eligible(field) || ((move || chat) && !hasFocus(field))) return
     // The panel announces explicit picks. Suppress the matching focus event.
     stopAnnouncement()
     focused=field
@@ -180,7 +186,12 @@
     const prompt=promptFor(field)
     active = {id,field,type,editor,range,expected:editor?undefined:stateOf(field),options:prompt.options,previous,
       replace:replace && !editor,openingUntil:performance.now()+500}
-    send({kind:follow?'follow':'pick',target:{id,editor:editor?.mode,
+    if (chat) {
+      watchChat()
+      if (editor) active.draft=draftText(field)
+      if (prompt.label==='Text editor' || prompt.label==='Text area') prompt.label='Chat message'
+    }
+    send({kind:follow?'follow':'pick',target:{id,editor:editor?.mode,chat:!!chat,
       ...prompt,min:field.min,max:field.max,advanced:!!previous,undone,navigated}})
     refresh()
     return true
@@ -223,13 +234,86 @@
     for (const event of ['input','change']) field.dispatchEvent(new Event(event,{bubbles:true,composed:true}))
   }
 
+  function isComposer(field) {
+    return tellChat.composer([field])===field
+  }
+  function chatSession(enabled) {
+    chat?.stop?.()
+    chat=null
+    if (!enabled || !panel || document.hidden) return
+    // A chat app can mount the composer after the rest of the page.
+    chat={findComposer:true}
+    if (current?.chat && current.id===active?.id) watchChat()
+    else if (chatGPT) watchChat(true)
+    refresh()
+  }
+  function watchChat(findComposer=false) {
+    // ChatGPT may replace the composer while streaming a reply. Keep the
+    // observer independent of that editor's lifetime on a known chat site.
+    chat.findComposer=findComposer
+    chat.stop ??= tellChat.watch(reply=>{
+      if (panel && !document.hidden) panel.postMessage({kind:'reply',...reply})
+    },()=>active)
+  }
+  function resetDraft(entry) {
+    const {field}=entry
+    if (entry.editor) {
+      entry.editor=tellEditors.capture(field)
+      entry.draft=draftText(field)
+    }
+    else {
+      entry.expected=field.value
+      entry.range=[field.selectionStart,field.selectionEnd]
+    }
+    entry.undo=entry.stop=null
+    entry.sent=entry.manual=false
+  }
+  function chatEdit(entry,action) {
+    const {field,type}=entry
+    if (!chat || document.hidden || field.type!==type || !eligible(field) || !visible(field) ||
+        !hasFocus(field) || !isComposer(field)) return {error:'Select the message box again.'}
+    // The site can clear the same composer asynchronously after sending.
+    const empty=!draftText(field)
+    if (empty && (entry.sent || entry.manual || (action==='apply' && entry.editor))) resetDraft(entry)
+    if (entry.sent) return {error:'Wait for the message box to clear.'}
+    const {editor}=entry
+    // ProseMirror may normalize placeholder and paragraph markup after
+    // the input event. Only accept that if the visible draft is identical.
+    if (editor && field.innerHTML!==editor.expected && entry.draft===draftText(field)) {
+      editor.expected=field.innerHTML
+    }
+    if (action!=='send') return
+    if (editor ? field.innerHTML!==editor.expected : !unchanged(field,entry.expected)) {
+      return {error:'The message changed. Select it again before sending.'}
+    }
+    const result=tellChat.send(field)
+    if (result.ok) {
+      entry.sent=true
+      entry.undo=null
+      refresh()
+    }
+    return result
+  }
+  // Native typing is also a draft the user can choose to send. Page scripts
+  // replacing a draft do not have this permission.
+  document.addEventListener('input',e=>{
+    if (chat && e.isTrusted && active?.field===e.composedPath()[0] && !active.inserting && isComposer(active.field)) resetDraft(active)
+  },true)
+
   // Preserve the user's selection even after focus moves into the iframe.
   // Only the local isolated script keeps a copy of the original value.
-  function edit({id,action,value,advance,dictated,dictation}) {
+  function edit({id,action,value,advance,dictated,mode}) {
     if (!active || active.id!==id) return {error:'Select the field again.'}
     if (action==='isFocused') {
       const {field}=active
       return {focused:hasFocus(field) && eligible(field) && visible(field)}
+    }
+    if (mode==='chat' || action==='send') {
+      const result=chatEdit(active,action)
+      if (result) return result
+    }
+    if (mode==='dictation' && action==='apply' && (document.hidden || !hasFocus(active.field))) {
+      return {error:'Place the cursor in the editor again.'}
     }
     if (action==='skip' || action==='back') {
       const {field,type}=active
@@ -243,7 +327,7 @@
       }
       // Carry only the last real edit across navigation. Moving creates no undo entry.
       const previous=active.previous || (active.undo ? active : null)
-      const replace=action==='back' && !(dictation && next.type==='textarea')
+      const replace=action==='back'
       return pick(next,{follow:true,navigated:action,previous,replace}) ? {moved:true} : {error:'Could not focus that field.'}
     }
     const restore = action==='undo'
@@ -251,7 +335,14 @@
     if (entry.editor) {
       const allowed=()=>entry===active && eligible(entry.field) && visible(entry.field)
       if (action!=='apply' || !allowed()) return {error:'Select the editor again.'}
-      const result=tellEditors.insert(entry.field,entry.editor,value,dictated,allowed)
+      let result
+      entry.inserting=true
+      try {
+        result=tellEditors.insert(entry.field,entry.editor,value,dictated,allowed,chatGPT && mode==='chat')
+      } finally {
+        entry.inserting=false
+      }
+      if (result.ok && mode==='chat') entry.draft=draftText(entry.field)
       if (result.ok && advance && allowed()) {
         const following=adjacentField(entry.field,1)
         if (following) pick(following,{follow:true,navigated:'skip'})
@@ -270,7 +361,7 @@
     }
     if (restore && !undo) return {error:'No edit to undo.'}
     // Dictation can be turned on after using Back in form mode.
-    const writingText=dictation && type==='textarea'
+    const writingText=mode==='chat' || (mode==='dictation' && type==='textarea')
     if (writingText) entry.replace=false
     let next = restore ? undo.value : value
     let caret
@@ -482,9 +573,25 @@
       clean(node.innerText) || clean(node.querySelector('img[alt]')?.alt) || clean(node.title)
   }
   const nameKey=text=>text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim()
-  function act({kind,index,name,newTab}) {
-    if (!panel || document.hidden || !['field','link','button'].includes(kind)) return {error:'Open Tell on the page first.'}
+  function act({kind,index,name,newTab,direction}) {
+    if (!panel || document.hidden || !['field','link','button','scroll'].includes(kind)) return {error:'Open Tell on the page first.'}
     cancelFirst()
+    if (kind==='scroll') {
+      if (!['up','down'].includes(direction)) return {error:'Say “Page up” or “Page down”.'}
+      let scroller=document.scrollingElement
+      // Some apps keep the document fixed and scroll the main pane instead.
+      if (!scroller || scroller.scrollHeight<=scroller.clientHeight || /hidden|clip/.test(getComputedStyle(scroller).overflowY)) {
+        const center=document.elementsFromPoint(innerWidth/2,innerHeight/2)
+        scroller=[...document.querySelectorAll('main,[role=main]'),...center.reverse()].find(el=>
+          el.clientHeight && el.scrollHeight>el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY) &&
+          !el.matches(fieldSelector) && visible(el))
+      }
+      if (!scroller) return {error:'This page cannot scroll.'}
+      const before=scroller.scrollTop
+      scroller.scrollBy({top:scroller.clientHeight*(direction==='down'?1:-1),behavior:'instant'})
+      if (scroller.scrollTop===before) return {error:direction==='down'?'Already at the bottom.':'Already at the top.'}
+      return {scrolled:direction}
+    }
     const nodes=items()[kind]
     if (index===undefined) {
       const key=nameKey(name)
@@ -558,10 +665,13 @@
   if (window===top) chrome.runtime.onConnect.addListener(port=>{
     if (port.name!=='tell' || port.sender?.url!==panelUrl) return
     panel=port
+    // Choose the mode before handling any field selected on this page.
+    port.postMessage({kind:'site',chatGPT})
     actions=null
     refresh()
     port.onMessage.addListener(message=>{
       if (panel!==port) return
+      if (message.kind==='chat') return chatSession(message.enabled)
       if (message.kind==='deselect' && current?.id===message.id) return release()
       cancelFirst()
       if (message.kind!=='first' || document.hidden) return
@@ -573,6 +683,7 @@
     })
     port.onDisconnect.addListener(()=>{
       if (panel!==port) return
+      chatSession(false)
       cancelFirst()
       panel=null
       actions=null
@@ -585,6 +696,9 @@
   })
   chrome.runtime.onMessage.addListener((m,sender,reply)=>{
     if (sender.id!==chrome.runtime.id) return
+    if (m.kind==='latestReply' && sender.url===panelUrl && chat && panel && !document.hidden) {
+      return reply(tellChat.latest())
+    }
     if (m.kind==='adopt' && sender.url===panelUrl) {
       if (m.id===announced && hasFocus(focused) && !document.hidden && visible(focused)) {
         pick(focused,{follow:true})
@@ -602,7 +716,7 @@
     if (window!==top) return
     if (m.kind==='focus' || m.kind==='stopFocus') {
       panel?.postMessage(m)
-      return reply(!!panel)
+      return reply(!!panel || chatGPT)
     }
     if (m.kind==='follow' && !panel) {
       send({kind:'release',owner:m.owner,id:m.target.id})
@@ -644,6 +758,10 @@
       if (!host.isConnected) document.documentElement.append(host)
     }
     buttons.className=''
+    if (chat?.findComposer && !document.hidden) {
+      const field=tellChat.composer(fieldsInOrder())
+      if (field) pick(field,{follow:true})
+    }
     if (active) {
       const {field,type,id,openingUntil} = active
       const valid = eligible(field) && field.type===type
@@ -655,6 +773,10 @@
         return
       }
       active=null
+      if (chat) {
+        chat.findComposer=true
+        refresh()
+      }
       send({kind:'lost',id})
     }
   }
@@ -751,7 +873,7 @@
     if (e.composedPath()[0]===focused && document.hasFocus()) announce(null)
   },true)
   document.addEventListener('visibilitychange',()=>{
-    if (document.hidden) {cancelFirst();announce(null)}
+    if (document.hidden) {cancelFirst();announce(null);chatSession(false)}
   })
   document.addEventListener('selectionchange',()=>{
     const field=active?.field
@@ -784,6 +906,7 @@
   }
   document.addEventListener('keydown',e=>keydown(e,e.composedPath()[0]),true)
   window.addEventListener('pagehide',()=>{
+    chatSession(false)
     hideNumbers()
     cancelFirst()
     stopAnnouncement()

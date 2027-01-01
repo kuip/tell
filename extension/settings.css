@@ -1,0 +1,66 @@
+[hidden] {display:none!important}
+main {max-width:1140px;margin:clamp(20px,3vh,48px) auto;padding:0 20px}
+.title,.toggle,.order,.actions {display:flex;align-items:center}
+.title {gap:18px;margin:0 0 22px 4px}
+.brand svg {width:32px;height:32px}
+h1 {font-size:25px;font-weight:600;margin:0;border-left:1px solid var(--control-border);padding-left:18px}
+section {padding-block:20px}
+section+section {margin-top:16px}
+p {max-width:81ch;margin-top:8px;color:var(--secondary);font-size:15px}
+.toggle {justify-content:space-between;gap:14px;cursor:pointer;font-size:17px;color:inherit}
+input[role=switch] {margin:0;flex:none;cursor:pointer;width:46px;height:26px;min-height:0;padding:3px;background:#858ca4;border:0;border-radius:20px}
+input[role=switch]::before {content:"";display:block;background:white;width:20px;height:20px;border-radius:50%}
+input[role=switch]:checked {background:var(--primary)}
+input[role=switch]:checked::before {transform:translateX(20px)}
+input[role=switch]:focus-visible {outline:3px solid var(--focus);outline-offset:3px}
+
+.mapping {display:grid;grid-template-columns:26px 1fr 18px 1fr minmax(170px,.8fr) 166px 138px;align-items:end;gap:10px}
+#newMapping {margin-top:16px}
+#newMapping label:first-child {grid-column:span 2}
+.mapping input,.mapping select {height:42px;min-height:0;margin-top:5px;padding-block:8px;font-size:14px}
+.mapping select {color:var(--ink)}
+.mapping label:has(select)::after {bottom:19px}
+.mapping input:user-invalid {border-color:var(--error)}
+.arrow,.position {align-self:end;margin-bottom:12px;color:var(--purple)}
+#addMapping {min-height:42px;border-radius:10px;background:var(--primary);color:white}
+#addMapping:hover:enabled {background:var(--primary-hover)}
+#emptyHelp,#noMappings {font-size:14px;color:var(--muted)}
+.order {flex-wrap:wrap;gap:6px 12px;margin-top:22px;padding-top:20px;border-top:1px solid var(--border)}
+h3 {margin:0 auto 0 0;font-size:17px;font-weight:620;letter-spacing:-.02em}
+#mappingStatus {font-size:14px;color:var(--success)}
+#mappingStatus.error {color:var(--error)}
+#retryMapping {padding:4px 10px;background:var(--tint);color:var(--purple)}
+#mappings {padding:0;margin:12px 0 0;list-style:none}
+#mappings:empty {margin:0}
+li.mapping {padding:6px 0}
+.position {line-height:18px;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;text-align:center}
+.actions {justify-content:flex-end;gap:4px}
+.actions button {width:42px;height:42px}
+.actions button:not(:disabled):hover {background:var(--tint)}
+.actions button[data-action=remove]:hover {color:var(--error)}
+.actions button:disabled {opacity:.35}
+.actions button:focus-visible {outline-offset:0}
+@media (min-width:950px) {
+  li:not(:first-child) label span {position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+  li:not(:first-child) :is(input,select) {margin-top:0}
+}
+@media (max-width:949px) {
+  .mapping {grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr);gap:12px 8px}
+  #newMapping label:first-child {grid-column:1}
+  .mapping label:has(select) {grid-column:1}
+  .mapping label:has(select)+label {grid-column:3}
+  #addMapping {grid-column:1/-1}
+  li.mapping {padding:15px 0;border-top:1px solid var(--divider)}
+  li.mapping:first-child {border-top:0}
+  .position {grid-row:1;grid-column:1;align-self:center;margin:0;text-align:left}
+  .position::before {content:"Mapping "}
+  .actions {grid-row:1;grid-column:2/4}
+}
+@media (max-width:460px) {
+  main {padding:0 12px}
+  .mapping {grid-template-columns:1fr}
+  .mapping :is(label,.actions,.position),.mapping label:has(select)+label,#addMapping {grid-column:1}
+  .arrow {display:none}
+  .actions {justify-self:end}
+  .actions button {width:38px}
+}

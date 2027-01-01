@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="color-scheme" content="light dark">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Tell · Dictation</title>
+  <title>Tell · Voice input</title>
   <link rel="stylesheet" href="runtime/style.css">
   <link rel="stylesheet" href="panel.css">
   <script type="module" src="panel.js"></script>
@@ -12,23 +12,32 @@
 <body>
   <header class="row">
     <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M4 17v7M12 10v20M20 4v32M28 12v16M36 16v7" stroke-width="5"/></svg>Tell</div>
-    <label class="auto" title="Read fields aloud on focus, including Tab and Shift+Tab"><input type="checkbox" role="switch" id="autoRead" disabled>Auto-read</label>
+    <label class="auto" title="Read fields on focus in Navigation mode"><input type="checkbox" role="switch" id="autoRead" disabled>Auto-read</label>
     <button id="settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.5 2.3 2 .9 2.1-1.1 2.2 3.6-1.9 1.6v3.4l1.9 1.6-2.2 3.6-2.1-1.1-2 .9L14 21h-4l-.5-2.3-2-.9-2.1 1.1-2.2-3.6 1.9-1.6v-3.4L3.2 8.7l2.2-3.6 2.1 1.1 2-.9z"/><circle cx="12" cy="12" r="3"/></svg></button>
     <button id="close" aria-label="Close Tell" title="Close Tell (Esc)"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
   </header>
   <main>
-    <div class="row"><span class="caption">Dictating into</span><span class="badge"><i></i> On device</span></div>
+    <div class="row">
+      <label class="mode" title="Say “change to mode” followed by the mode name">Mode
+        <select id="mode" disabled>
+          <option value="navigation">Navigation</option>
+          <option value="dictation">Dictation</option>
+          <option value="chat">Chat</option>
+        </select>
+      </label>
+      <span class="badge"><i></i> On device</span>
+    </div>
     <div class="fieldTitle">
       <h1 id="field">Select a field</h1>
       <button id="read" aria-label="Read field aloud" title="Read field aloud" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/></svg>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>
       </button>
+      <button id="send" type="button" hidden disabled title="Send the message in the chat box">Send</button>
     </div>
     <p id="readError" role="status" hidden></p>
     <div class="listen">
       <label class="auto"><input type="checkbox" role="switch" id="autoListen" checked>Listen automatically</label>
-      <label class="auto" title="Dictate text and punctuation without prompts in text areas and editable blocks. Turn off for page numbers and form navigation."><input type="checkbox" role="switch" id="dictation" checked disabled>Dictation</label>
     </div>
     <div class="key" aria-label="Page numbers" hidden>
       <span title="Go to field 1"><b>1</b> Fields</span>
@@ -43,6 +52,7 @@
     </div>
     <div class="action"><strong id="action">Start listening</strong><button id="cancel" hidden>Cancel</button></div>
     <p id="status" class="status" role="status">Use a voice command or select a field.</p>
+    <button id="reload" type="button" hidden>Reload page</button>
     <div class="model-transfer">
       <div class="row"><span id="transfer" role="status"></span><button id="download" type="button" hidden>Download model</button></div>
       <progress hidden max="1" id="progress" aria-label="Preparing speech model"></progress>

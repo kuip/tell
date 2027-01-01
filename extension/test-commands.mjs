@@ -48,15 +48,14 @@ try {
   await page.locator('#name').press('Alt+v')
   const first=await dock(page,worker.url(),()=>{})
   const keyVisible=doc=>doc.querySelector('.key').getClientRects().length>0
-  assert.equal(await first.evaluate(keyVisible),false)
-  assert.equal(await page.evaluate(shown),false)
-  await first.click('dictation')
+  assert.equal(await first.evaluate(doc=>doc.querySelector('#mode').value),'navigation')
   assert.equal(await first.evaluate(keyVisible),true)
   await page.waitForFunction(shown)
-  await first.click('dictation')
+  await first.mode('dictation')
   await page.waitForFunction(()=>!document.querySelector('html > div'))
   assert.equal(await first.evaluate(keyVisible),false)
-  await first.click('dictation')
+  await first.wait(doc=>doc.querySelector('#field').textContent==='Select an editor')
+  await first.mode('navigation')
   await page.waitForFunction(shown)
   await first.close()
   await page.waitForFunction(()=>!document.querySelector('html > div'))
@@ -99,6 +98,28 @@ try {
   }
   if (process.env.TELL_BADGE_IMAGE) await page.screenshot({path:process.env.TELL_BADGE_IMAGE})
   const presses=()=>page.evaluate(()=>window.presses)
+  const height=await page.evaluate(()=>{
+    document.body.style.height='240vh'
+    return document.scrollingElement.clientHeight
+  })
+  await say('Page down.')
+  assert.equal(await page.evaluate(()=>scrollY),height)
+  await say('Page up.')
+  assert.equal(await page.evaluate(()=>scrollY),0)
+  await page.evaluate(()=>{
+    document.body.style.height=''
+    document.body.insertAdjacentHTML('beforeend',
+      '<main style="position:fixed;inset:0;height:300px;overflow:auto"><div style="height:740px"></div></main>')
+  })
+  const pane=page.locator('main')
+  for (const [phrase,offset] of [['Page down.',300],['Page down.',440],['Page up.',140],['Page up.',0]]) {
+    await say(phrase)
+    assert.equal(await pane.evaluate(el=>el.scrollTop),offset)
+  }
+  await pane.evaluate(el=>el.remove())
+  assert.equal(await page.locator('#name').inputValue(),'Original')
+  assert.deepEqual(await presses(),[])
+  console.log('Passed one-screen Page down and Page up, with clamping in a nested scrolling pane.')
   await say('Go to field number five.')
   await panel.wait(doc=>doc.defaultView.readings.at(-1)==='Guests')
   assert.ok(await page.locator('#guests').evaluate(f=>f===document.activeElement))

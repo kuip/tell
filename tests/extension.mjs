@@ -4,8 +4,43 @@ import {readFileSync} from 'node:fs'
 import {runtimeFiles} from '../extension/assets.mjs'
 import {fieldReader,systemVoice} from '../extension/reader.js'
 import {formatDictation} from '../extension/dictation.js'
-import {browserCommand} from '../docs/core/commands.js'
+import {browserCommand,chatSendCommand,modeCommand} from '../docs/core/commands.js'
+import {savedMode} from '../extension/settings.js'
 import {spokenAddress,webAddress} from '../docs/core/address.js'
+
+test('mode commands are whole utterances and a saved mode supersedes the old switch',()=>{
+  for (const mode of ['navigation','dictation','chat']) {
+    assert.equal(modeCommand('Change to mode '+mode+'.'),mode)
+    assert.equal(savedMode({mode,dictation:false}),mode)
+  }
+  assert.equal(modeCommand(' CHANGE to Mode,   Dictation! '),'dictation')
+  for (const text of ['chat','Change to mode','Change to mode test','Change to mode chat now','I say change to mode chat.']) {
+    assert.equal(modeCommand(text),undefined)
+  }
+  assert.equal(savedMode({}),'navigation')
+  assert.equal(savedMode({dictation:true}),'dictation')
+  assert.equal(savedMode({dictation:false}),'navigation')
+})
+
+test('Page up and Page down are whole Navigation commands',()=>{
+  for (const direction of ['up','down']) {
+    assert.deepEqual(browserCommand('Page '+direction+'.'),{kind:'scroll',direction})
+    assert.deepEqual(browserCommand('PAGE-'+direction+'!'),{kind:'scroll',direction})
+    assert.equal(browserCommand('Move a page '+direction),null)
+    assert.equal(browserCommand('Page '+direction+' once.'),null)
+  }
+})
+
+test('chat sending requires a single isolated word',()=>{
+  for (const word of ['Send.', 'Send...', 'Send…', 'send', ' SEND! ']) {
+    assert.equal(chatSendCommand(word,true),true)
+    assert.equal(chatSendCommand(word,false),false)
+    assert.equal(chatSendCommand(word),false)
+  }
+  for (const phrase of ['Send it.', 'Click send', 'send send', 'Hello. Send.', 'Send... later', 'Hello. Send...', 'Please send this.', 'sent.', 'Send a message.']) {
+    assert.equal(chatSendCommand(phrase,true),false)
+  }
+})
 
 test('dictation formats standalone and inline breaks without adding spaces to new lines',()=>{
   for (const phrase of ['New line.', 'NEW LINE!', 'newline', ' new-line ']) {

@@ -43,7 +43,7 @@ export function fieldReader(tts,changed) {
       if (current!==job) return
       current=null
       changed(false,error)
-      complete?.()
+      complete?.(error)
     }
     try {
       // Chrome may return an empty list while macOS initializes its voices.

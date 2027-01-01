@@ -3,7 +3,7 @@ import { answerCapture } from './answers.js'
 import { packFor } from './catalog.js'
 
 export function speech({state, partial, result, level, fail, readModel}) {
-  let recording = 0, answer, pendingSelection
+  let recording = 0, answer, pendingSelection, isolated, afterChatPause=false
   let worker, selection, abort, context, stream, timer, phase = 'idle'
   function set(next) {
     phase = next
@@ -30,6 +30,7 @@ export function speech({state, partial, result, level, fail, readModel}) {
     old?.notify(null,message)
   }
   function cancel(dispose = false) {
+    afterChatPause=false
     abort?.abort()
     if (dispose) {
       pendingSelection = null
@@ -93,6 +94,8 @@ export function speech({state, partial, result, level, fail, readModel}) {
   function stop() {
     if (phase !== 'live') return
     set('finishing')
+    isolated=answer?.isolated(afterChatPause)
+    afterChatPause=false
     const retry = answer?.retry()
     release()
     worker.postMessage({type:'stop', retry}, retry ? [retry.samples.buffer] : [])
@@ -146,7 +149,10 @@ export function speech({state, partial, result, level, fail, readModel}) {
         }
         if (data.type === 'final') {
           set('idle')
-          result(data.text,pausedAfterSpeech)
+          // The previous automatic stop already measured a full second
+          // of silence if the next word starts as soon as we reopen.
+          afterChatPause=answerType==='chat' && pausedAfterSpeech
+          result(data.text,pausedAfterSpeech,isolated)
         }
       }
       set('permission')
@@ -186,6 +192,7 @@ export function speech({state, partial, result, level, fail, readModel}) {
   return {
     prepare, start, stop, cancel,
     get idle(){ return phase==='idle' },
+    get hasSpeech(){ return answer?.hasSpeech },
     get ready(){ return !!selection?.data },
     get downloading(){ return !!selection && !selection.data }
   }

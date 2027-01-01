@@ -27,6 +27,7 @@ try {
   await settings.goto(new URL('panel.html',worker.url()).href)
   // This profile is offline. Check the retry controls, then the ready layout.
   await settings.waitForSelector('#transfer.error')
+  await settings.selectOption('#mode','dictation')
   await settings.setViewportSize({width:360,height:700})
   assert.equal(await settings.evaluate(()=>document.documentElement.scrollHeight-innerHeight),0)
   await settings.evaluate(()=>{
@@ -77,7 +78,7 @@ try {
     await panel.wait(doc=>doc.querySelector('#download').hidden)
   }
   const selected=name=>panel.wait((doc,name)=>doc.querySelector('#field').textContent===name,name)
-  const switches=()=>panel.evaluate(doc=>[doc.querySelector('#dictation').checked,doc.querySelector('#autoListen').checked])
+  const preferences=()=>panel.evaluate(doc=>[doc.querySelector('#mode').value,doc.querySelector('#autoListen').checked])
   async function insert(text,success=true) {
     await panel.fill(text)
     await panel.click('insert')
@@ -88,7 +89,7 @@ try {
     if (!success) await panel.click('clear')
   }
   await selected('Draft')
-  assert.deepEqual(await switches(),[true,false])
+  assert.deepEqual(await preferences(),['dictation',false])
   await insert('<b>words</b>.')
   assert.equal(await rich.innerHTML(),'Keep <em>hello &lt;b&gt;words&lt;/b&gt;.</em> here.')
   assert.deepEqual(await page.evaluate(()=>edits),['insertText'])
@@ -111,14 +112,17 @@ try {
   await selected('Draft')
   const plain=page.locator('#plain')
   await plain.evaluate(f=>f.contentEditable='plaintext-only')
-  await panel.click('dictation')
+  await panel.mode('navigation')
   await page.waitForFunction(()=>!!document.querySelector('html > div'))
   const box=await plain.boundingBox()
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
   await page.mouse.click(box.x-9,box.y+4)
   await selected('Plain')
-  await panel.click('dictation')
-  await insert('First.\nSecond!')
+  await panel.fill('First.\nSecond!')
+  await panel.mode('dictation')
+  assert.equal(await panel.evaluate(doc=>doc.querySelector('#words').value),'First.\nSecond!')
+  await panel.click('insert')
+  await panel.wait(doc=>!doc.querySelector('#words').value)
   assert.equal(await plain.innerText(),'First.\nSecond!')
   console.log('Passed formatted selection, literal insertion, caret moves, native undo, canceled and stale edits, and dynamic editable divs.')
 
@@ -138,7 +142,7 @@ try {
   // A click also selects a multiline editor with automatic listening off.
   await review.click()
   await selected('Review')
-  assert.deepEqual(await switches(),[true,false])
+  assert.deepEqual(await preferences(),['dictation',false])
   await insert('Short')
   await insert(' phrase')
   assert.equal(await review.inputValue(),'Short phrase')
@@ -169,12 +173,12 @@ try {
     assert.equal(await page.evaluate(()=>!!window.sent),false)
   }
 
-  await panel.click('dictation')
-  assert.deepEqual(await switches(),[false,false])
+  await panel.mode('navigation')
+  assert.deepEqual(await preferences(),['navigation',false])
   const saved=await context.newPage()
   await saved.goto(new URL('panel.html',worker.url()).href)
-  await saved.waitForSelector('#dictation:enabled')
-  assert.equal(await saved.isChecked('#dictation'),false)
+  await saved.waitForSelector('#mode:enabled')
+  assert.equal(await saved.inputValue('#mode'),'navigation')
   await saved.close()
   await page.bringToFront()
   if (playback) {
@@ -191,11 +195,11 @@ try {
     assert.equal(await page.locator('#reply').inputValue(),'')
     await review.press('Alt+v')
     await selected('Review')
-    console.log('Passed literal commands and repeated form dictation, then automatic advancement with dictation off.')
+    console.log('Passed literal commands and repeated form dictation, then automatic advancement in Navigation.')
   }
-  await panel.click('dictation')
-  assert.deepEqual(await switches(),[true,false])
-  console.log('Passed negative-tabindex editor badge, short phrases below minlength and saved dictation preference.')
+  await panel.mode('dictation')
+  assert.deepEqual(await preferences(),['dictation',false])
+  console.log('Passed negative-tabindex editor badge, short phrases below minlength and saved mode preference.')
 
   // Keep the real reader, but record its output instead of playing audio.
   // Both editors already contain text and have accessible labels.
@@ -228,7 +232,7 @@ try {
   }
   assert.deepEqual(await readings(),[])
   const beforeSwitch=await rich.innerHTML()
-  await panel.click('dictation')
+  await panel.mode('navigation')
   if (playback) {
     await panel.wait(doc=>!doc.querySelector('#words').disabled && doc.querySelector('#words').value.includes('Alice'))
     assert.equal(await rich.innerHTML(),beforeSwitch)
@@ -240,8 +244,8 @@ try {
   await selected('Notes')
   assert.deepEqual(await readings(),['Notes'])
   await panel.click('autoRead')
-  await panel.click('dictation')
-  console.log('Passed silent textarea and editable div dictation with Auto-read on, and normal prompts with Dictation off.')
+  await panel.mode('dictation')
+  console.log('Passed silent textarea and editable div dictation with Auto-read on, and normal prompts in Navigation.')
 
   async function dictate(...phrases) {
     await panel.evaluate((doc,phrases)=>doc.defaultView.dictated.push(...phrases),phrases)
@@ -322,7 +326,7 @@ try {
       await insert('Blocked',false)
       assert.equal(await page.evaluate(()=>editor.getValue()),beforeBlocked)
       await page.evaluate(()=>host.replaceChildren())
-      await selected('Select a field')
+      await selected('Select an editor')
     }
     console.log('Passed real CodeMirror textarea and contenteditable modes with editor undo and disabled input.')
   }
