@@ -752,7 +752,7 @@ async function init() {
     port.onMessage.addListener(message=>{
       if (message.kind==='site') {
         el('reload').hidden=true
-        setSite(message.chatGPT)
+        setSite(message.autoChat)
         page=port
         fieldHint()
         update()

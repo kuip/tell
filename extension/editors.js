@@ -100,7 +100,19 @@ const tellEditors=(()=>{
   }
   const changed={error:'The editor changed. Select it again before inserting.'}
   const declined={error:'Check the editor. If the text is missing, copy the transcript and paste it there.'}
-  function insert(field,editor,value,dictated,allowed,composer=false) {
+  const plain=text=>text.replaceAll('\u00a0',' ').replace(/[\u200b\ufeff]/g,'')
+  // Capture both sides of the selection before the editor replaces its DOM.
+  // A matching suffix alone could be text already present in the draft.
+  function expectedText(field,range,text) {
+    const left=range.cloneRange(), right=range.cloneRange()
+    left.collapse(true)
+    left.setStart(field,0)
+    right.collapse(false)
+    right.setEnd(field,field.childNodes.length)
+    const expected=plain(left.toString()+text+right.toString())
+    return expected===plain(field.textContent) ? null : expected
+  }
+  async function insert(field,editor,value,dictated,allowed,chat) {
     if (document.hidden || kind(field)!==editor.mode || field.getRootNode().activeElement!==field) return changed
     if (editor.mode!=='rich') {
       const {input}=editor
@@ -141,7 +153,7 @@ const tellEditors=(()=>{
     // ChatGPT's empty paragraph can contain a noneditable placeholder
     // widget and a separator image. ProseMirror owns the actual selection.
     // Let its paste handler replace the widget without moving the DOM caret.
-    if (composer && field.matches('.ProseMirror[data-composer-markdown]') &&
+    if (chat?.chatGPT && field.matches('.ProseMirror[data-composer-markdown]') &&
         (range?.collapsed || !valid) && !value.includes('\n')) {
       const before=field.innerText
       const handled=paste(field,value)
@@ -166,12 +178,24 @@ const tellEditors=(()=>{
       const inputType=rich && part==='\n' ? 'insertLineBreak' :
         rich && part==='\n\n' ? 'insertParagraph' : 'insertText'
       const data=inputType==='insertText' ? part : null
-      if (!field.dispatchEvent(new InputEvent('beforeinput',{
+      const current=caret(field)
+      if (!current) return changed
+      const expected=chat?.claude && inputType==='insertText' ? expectedText(field,current,part) : null
+      const proceed=field.dispatchEvent(new InputEvent('beforeinput',{
         inputType,data,bubbles:true,composed:true,cancelable:true
-      }))) return declined
-      if (!allowed() || field.getRootNode().activeElement!==field || !caret(field) ||
-          field.innerHTML!==editor.expected) return changed
-      if (!document.execCommand(inputType,false,data)) return declined
+      }))
+      if (!allowed() || field.getRootNode().activeElement!==field) return changed
+      const unchanged=field.innerHTML===editor.expected
+      if (proceed && unchanged && !caret(field)) return changed
+      if (!proceed || !unchanged || !document.execCommand(inputType,false,data)) {
+        // Claude can cancel the browser edit and commit its own transaction.
+        // Never retry the insertion. Confirm the exact result before letting
+        // Chat clear its transcript and listen for the next command.
+        if (expected===null) return unchanged ? declined : changed
+        if (field.innerHTML===editor.expected) await new Promise(resolve=>setTimeout(resolve,100))
+        if (document.hidden || !allowed() || field.getRootNode().activeElement!==field) return changed
+        if (plain(field.textContent)!==expected || !plain(field.innerText).includes(plain(part).trim())) return declined
+      }
       editor.expected=field.innerHTML
     }
     editor.range=caret(field)

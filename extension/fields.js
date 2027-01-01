@@ -1,7 +1,7 @@
 (() => {
   // The parent handles the Docs input frame alongside its visible editor.
   if (tellEditors.inDocsFrame) return
-  const {chatGPT,draftText}=tellChat
+  const {autoChat,draftText}=tellChat
   const {selector:fieldSelector}=tellEditors
   const types = new Set(['text','search','email','url','tel','number','date','time','month','week','datetime-local','textarea','select-one','select-multiple','checkbox'])
   const hasSelection = new Set(['text','search','tel','url','textarea'])
@@ -244,11 +244,11 @@
     // A chat app can mount the composer after the rest of the page.
     chat={findComposer:true}
     if (current?.chat && current.id===active?.id) watchChat()
-    else if (chatGPT) watchChat(true)
+    else if (autoChat) watchChat(true)
     refresh()
   }
   function watchChat(findComposer=false) {
-    // ChatGPT may replace the composer while streaming a reply. Keep the
+    // Chat sites may replace the composer while streaming a reply. Keep the
     // observer independent of that editor's lifetime on a known chat site.
     chat.findComposer=findComposer
     chat.stop ??= tellChat.watch(reply=>{
@@ -302,7 +302,7 @@
 
   // Preserve the user's selection even after focus moves into the iframe.
   // Only the local isolated script keeps a copy of the original value.
-  function edit({id,action,value,advance,dictated,mode}) {
+  async function edit({id,action,value,advance,dictated,mode}) {
     if (!active || active.id!==id) return {error:'Select the field again.'}
     if (action==='isFocused') {
       const {field}=active
@@ -338,7 +338,7 @@
       let result
       entry.inserting=true
       try {
-        result=tellEditors.insert(entry.field,entry.editor,value,dictated,allowed,chatGPT && mode==='chat')
+        result=await tellEditors.insert(entry.field,entry.editor,value,dictated,allowed,mode==='chat' && tellChat)
       } finally {
         entry.inserting=false
       }
@@ -666,7 +666,7 @@
     if (port.name!=='tell' || port.sender?.url!==panelUrl) return
     panel=port
     // Choose the mode before handling any field selected on this page.
-    port.postMessage({kind:'site',chatGPT})
+    port.postMessage({kind:'site',autoChat})
     actions=null
     refresh()
     port.onMessage.addListener(message=>{
@@ -707,7 +707,10 @@
       return reply(true)
     }
     if (m.kind==='browser' && sender.url===panelUrl) return reply(act(m.command))
-    if (m.kind==='edit' && sender.url===panelUrl) return reply(edit(m))
+    if (m.kind==='edit' && sender.url===panelUrl) {
+      edit(m).then(reply,()=>reply({error:'Check the editor and select it again.'}))
+      return true
+    }
     if (m.kind==='release') {
       if (active?.id===m.id) active=null
       refresh()
@@ -716,7 +719,7 @@
     if (window!==top) return
     if (m.kind==='focus' || m.kind==='stopFocus') {
       panel?.postMessage(m)
-      return reply(!!panel || chatGPT)
+      return reply(!!panel || autoChat)
     }
     if (m.kind==='follow' && !panel) {
       send({kind:'release',owner:m.owner,id:m.target.id})

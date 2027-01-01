@@ -46,7 +46,7 @@ export function savedMode({mode,dictation}) {
 
 export async function bindMode(control,onChange) {
   const storage=chrome.storage.local
-  let preferred=control.value, onChatGPT=false
+  let preferred=control.value, autoChat=false
   try {
     const settings=await storage.get(['mode','dictation'])
     if (settings.mode===undefined && settings.dictation===undefined) {
@@ -57,7 +57,7 @@ export async function bindMode(control,onChange) {
     storage.onChanged.addListener(({mode})=>{
       if (!mode) return
       preferred=savedMode({mode:mode.newValue})
-      if (onChatGPT || control.value===preferred) return
+      if (autoChat || control.value===preferred) return
       control.value=preferred
       onChange(true)
     })
@@ -66,7 +66,7 @@ export async function bindMode(control,onChange) {
   }
   control.onchange=()=>{
     onChange(false)
-    if (onChatGPT) return
+    if (autoChat) return
     preferred=control.value
     storage.set({mode:preferred}).catch(()=>{
       control.title='Could not save this mode.'
@@ -74,10 +74,10 @@ export async function bindMode(control,onChange) {
   }
   control.disabled=false
   // Only a new top-level document selects the site default. Explicit mode
-  // changes on ChatGPT last for this visit and leave other tabs alone.
-  return chatGPT=>{
-    onChatGPT=chatGPT
-    control.value=chatGPT?'chat':preferred
+  // changes on chat sites last for this visit and leave other tabs alone.
+  return enabled=>{
+    autoChat=enabled
+    control.value=autoChat?'chat':preferred
   }
 }
 

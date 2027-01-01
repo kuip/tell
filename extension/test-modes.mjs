@@ -446,6 +446,260 @@ try {
   await page.waitForFunction(()=>window.sent.length===2)
   assert.deepEqual(await sent(),['One question.','Confirmed draft.'])
   console.log('Passed virtualized ChatGPT turns, isolated voice Send, stale draft protection and Tell’s Send button.')
+
+  // Gemini uses both custom elements and sections with a turn status.
+  // Keep the simulated conversations local, including the /app URL change.
+  await context.route('https://gemini.google.com/**',route=>route.fulfill({contentType:'text/html',body:`<!doctype html>
+    <html lang="en"><main>
+      <div id="thread"></div>
+      <rich-textarea>
+        <div class="ql-editor" contenteditable="true" role="textbox" aria-label="Enter a prompt for Gemini"><p><br></p></div>
+        <div class="ql-clipboard" contenteditable="true"></div>
+      </rich-textarea>
+      <button aria-label="Send message">Send</button>
+      <button aria-label="Stop response" hidden>Stop</button>
+    </main>
+    <script>
+      const thread=document.querySelector('#thread')
+      const box=document.querySelector('.ql-editor')
+      window.loadHistory=()=>thread.innerHTML=\`
+        <div class="conversation-container" id="existing">
+          <user-query>Old question.</user-query>
+          <model-response>
+            <div class="model-response-label-announcer">Gemini said</div>
+            <model-thoughts><div class="markdown">Thinking.</div></model-thoughts>
+            <model-response-content><structured-content-container class="model-response-text">
+              <message-content id="message-content-id-r_existing">
+                <div class="markdown markdown-main-panel"><p>Previous answer.</p><button>Copy</button></div>
+              </message-content>
+            </structured-content-container></model-response-content>
+            <div class="response-footer">Sources</div>
+          </model-response>
+        </div>\`
+      document.querySelector('button[aria-label="Send message"]').onclick=()=>{
+        box.innerHTML='<p><br></p>'
+        box.focus()
+        if (location.pathname==='/app') {
+          history.pushState({},'', '/app/new')
+          thread.innerHTML='<user-query>First prompt.</user-query><model-response><message-content>Fast answer.</message-content></model-response>'
+        } else {
+          document.querySelector('[aria-label="Stop response"]').hidden=false
+          thread.insertAdjacentHTML('beforeend', '<section data-test-id="user-query">Next prompt.</section>'+
+            '<section data-test-id="model-response" data-turn-status="streaming">'+
+            '<div data-model-response-turn-id="r_next"><p>Partial</p><button>Feedback</button></div></section>')
+        }
+      }
+    </script>`}))
+  await worker.evaluate(()=>chrome.storage.local.set({mode:'dictation'}))
+  await page.goto('https://gemini.google.com/app/example?pli=1')
+  const geminiField=page.locator('.ql-editor')
+  const geminiSend=page.getByRole('button',{name:'Send message'})
+  const geminiTurn=page.locator('[data-test-id=model-response]')
+  const beforeGemini=await readings()
+  await panel.wait(doc=>doc.querySelector('#field').textContent==='Enter a prompt for Gemini')
+  await selected('chat')
+  assert.equal(await savedMode(),'dictation')
+  await page.evaluate(()=>window.loadHistory())
+  await page.waitForTimeout(1200)
+  assert.deepEqual(await readings(),beforeGemini)
+  await panel.click('read')
+  await panel.wait(doc=>doc.querySelector('#read').classList.contains('reading') || doc.querySelector('#status.error'))
+  assert.deepEqual(await readings(),[...beforeGemini,'Previous answer.'])
+  await panel.evaluate(doc=>doc.defaultView.finishReading())
+  await panel.click('autoListen')
+  await live()
+  await geminiField.fill('Next prompt.')
+  await geminiSend.click()
+  await page.waitForTimeout(1200)
+  await panel.click('read')
+  await panel.wait(doc=>doc.querySelector('#status').textContent==='Wait for the reply to finish.')
+  await page.locator('[aria-label="Stop response"]').evaluate(b=>b.hidden=true)
+  await geminiTurn.locator('p').evaluate(p=>p.textContent='A complete answer.')
+  await page.waitForTimeout(1200)
+  assert.deepEqual(await readings(),[...beforeGemini,'Previous answer.'])
+  // No more text mutations. Only the status attribute changes.
+  await geminiTurn.evaluate(turn=>turn.dataset.turnStatus='settled')
+  await panel.wait((doc,n)=>doc.defaultView.readings.length>n,beforeGemini.length+1)
+  const afterGemini=[...beforeGemini,'Previous answer.','A complete answer.']
+  assert.deepEqual(await readings(),afterGemini)
+  assert.equal(await panel.evaluate(doc=>doc.querySelector('#record').classList.contains('live')),false)
+  await panel.evaluate(doc=>doc.defaultView.finishReading())
+  await speak('Continue.')
+  assert.equal(await geminiField.innerText(),'Continue.')
+  await panel.click('autoListen')
+  await geminiTurn.evaluate(turn=>turn.replaceWith(turn.cloneNode(true)))
+  await page.locator('.conversation-container').evaluate(turn=>turn.replaceWith(turn.cloneNode(true)))
+  await page.waitForTimeout(1200)
+  assert.deepEqual(await readings(),afterGemini)
+  // Opening Tell in the middle of a Quill chat must also work when the
+  // global Stop button is the only sign the latest answer is unfinished.
+  await panel.mode('dictation')
+  await page.evaluate(()=>{
+    document.querySelector('#thread').innerHTML='<user-query>Question.</user-query><model-response><message-content>Partial</message-content></model-response>'
+    document.querySelector('[aria-label="Stop response"]').hidden=false
+  })
+  await panel.mode('chat')
+  await panel.wait(doc=>doc.querySelector('#field').textContent==='Enter a prompt for Gemini')
+  await page.waitForTimeout(1200)
+  assert.deepEqual(await readings(),afterGemini)
+  await page.evaluate(()=>{
+    document.querySelector('message-content').textContent='Joined in progress.'
+    document.querySelector('[aria-label="Stop response"]').hidden=true
+  })
+  await panel.wait((doc,n)=>doc.defaultView.readings.length>n,afterGemini.length)
+  assert.deepEqual(await readings(),[...afterGemini,'Joined in progress.'])
+  await panel.evaluate(doc=>doc.defaultView.finishReading())
+  await page.goto('https://gemini.google.com/app')
+  await page.waitForFunction(()=>document.activeElement?.classList.contains('ql-editor'))
+  await geminiField.fill('First prompt.')
+  await geminiSend.click()
+  await page.waitForURL('https://gemini.google.com/app/new')
+  await panel.wait((doc,n)=>doc.defaultView.readings.length>n,afterGemini.length+1)
+  assert.deepEqual(await readings(),[...afterGemini,'Joined in progress.','Fast answer.'])
+  await panel.evaluate(doc=>doc.defaultView.finishReading())
+  console.log('Passed Gemini replay, streamed reply, microphone pause and resume, re-render and fast first answer.')
+
+  await context.route('https://claude.ai/**',route=>route.fulfill({contentType:'text/html',body:`<!doctype html>
+    <html lang="en"><main>
+      <div data-testid="transcript-list"></div>
+      <fieldset>
+        <div class="tiptap ProseMirror" data-testid="chat-input" contenteditable="true" role="textbox"
+          aria-label="Write your prompt to Claude" aria-placeholder="Reply"><p><br></p></div>
+        <button aria-label="Use voice mode" onclick="sent.push('wrong button')"></button>
+        <button data-testid="chat-input-send" aria-label="Send message (↵)" disabled>↑</button>
+      </fieldset>
+    </main>
+    <script>
+      window.sent=[]
+      const box=document.querySelector('[data-testid=chat-input]')
+      const button=document.querySelector('[data-testid=chat-input-send]')
+      const list=document.querySelector('[data-testid=transcript-list]')
+      box.oninput=()=>button.disabled=!box.innerText.trim()
+      // A controlled editor can cancel the browser's default edit because
+      // it commits the text itself, synchronously or on the next render.
+      box.onbeforeinput=event=>{
+        if (event.isTrusted || event.inputType!=='insertText') return
+        event.preventDefault()
+        const commit=()=>document.execCommand('insertText',false,event.data)
+        if (window.delayEdit) setTimeout(commit,20)
+        else if (window.replaceEdit) document.execCommand('insertText',false,'Unexpected text')
+        else if (!window.rejectEdit) commit()
+      }
+      button.onclick=()=>{
+        sent.push(box.innerText.trim())
+        box.innerHTML='<p><br></p>'
+        if (location.pathname==='/new') {
+          history.pushState({},'', '/chat/new-id')
+          list.innerHTML='<div data-testid="assistant-message" data-is-streaming="false"><div data-reply-words>Quick reply.</div></div>'
+          return
+        }
+        const previous=list.querySelector('[data-turn-key="answer"]')
+        if (previous) {
+          previous.dataset.turnKey='followup'
+          previous.innerHTML='<div data-reply-words>Follow-up answer.</div>'
+          return
+        }
+        list.insertAdjacentHTML('beforeend',\`
+          <div data-testid="transcript-row"><div data-testid="user-message">My question.</div></div>
+          <div data-testid="transcript-row"><div role="article">
+            <div data-testid="assistant-message" data-turn-key="answer" data-is-streaming="true">
+              <h3 class="sr-only">Claude responded: The answer</h3>
+              <div class="prose"><div class="standard-markdown" data-reply-words><p>The answer</p></div></div>
+              <div data-testid="message-actions"><button>Copy</button>6:46 PM</div>
+            </div>
+          </div></div>\`)
+        button.dataset.testid='chat-input-stop'
+        button.ariaLabel='Stop'
+      }
+    </script>`}))
+  await page.goto('https://claude.ai/chat/example')
+  const claudeBox=page.locator('[data-testid=chat-input]')
+  const claudeReply=page.locator('[data-turn-key=answer]')
+  const beforeClaude=await readings()
+  await panel.wait(doc=>doc.querySelector('#field').textContent==='Write your prompt to Claude')
+  await selected('chat')
+  assert.equal(await savedMode(),'dictation')
+  assert.ok(await claudeBox.evaluate(field=>field===document.activeElement))
+  // The existing rows mount after the panel connects. Only replay should speak them.
+  await page.locator('[data-testid=transcript-list]').evaluate(list=>list.innerHTML=`
+    <article data-transcript-row><div data-testid="assistant-message" data-turn-key="old" data-is-streaming="false">
+      <h3 class="sr-only">Claude responded: Old answer.</h3>
+      <div class="prose"><div class="standard-markdown"><p>Old answer.</p></div></div>
+      <div data-testid="message-actions">Copy</div>
+    </div></article>`)
+  await page.waitForTimeout(1200)
+  assert.deepEqual(await readings(),beforeClaude)
+  await panel.click('read')
+  await panel.wait((doc,n)=>doc.defaultView.readings.length>n,beforeClaude.length)
+  const afterReplay=[...beforeClaude,'Old answer.']
+  assert.deepEqual(await readings(),afterReplay)
+  await panel.evaluate(doc=>doc.defaultView.finishReading())
+  await panel.click('autoListen')
+  await speak('My question.')
+  assert.equal(await claudeBox.innerText(),'My question.')
+  assert.deepEqual(await panel.evaluate(doc=>[doc.querySelector('#words').value,doc.querySelector('#send').disabled]),['',false])
+  await speak('Send.')
+  assert.deepEqual(await sent(),['My question.'])
+  assert.equal((await claudeBox.innerText()).trim(),'')
+  await page.waitForTimeout(1200)
+  assert.deepEqual(await readings(),afterReplay)
+  await claudeReply.evaluate(turn=>{
+    turn.dataset.isStreaming='false'
+    turn.querySelector('.prose').insertAdjacentHTML('beforeend',
+      '<div role="status">Finished</div><div data-reply-words><p>is <em>ready.</em></p></div>')
+  })
+  await page.waitForTimeout(1200)
+  assert.deepEqual(await readings(),afterReplay)
+  await page.locator('[data-testid=chat-input-stop]').evaluate(button=>button.dataset.testid='chat-input-send')
+  await panel.wait((doc,n)=>doc.defaultView.readings.length>n,afterReplay.length)
+  const afterClaude=[...afterReplay,'The answer is ready.']
+  assert.deepEqual(await readings(),afterClaude)
+  await panel.evaluate(doc=>doc.defaultView.finishReading())
+  await live()
+  await claudeReply.evaluate(turn=>turn.replaceWith(turn.cloneNode(true)))
+  await page.evaluate(()=>window.delayEdit=true)
+  await speak('Next')
+  await speak('question.')
+  assert.equal(await claudeBox.innerText(),'Next question.')
+  await page.waitForTimeout(1200)
+  assert.deepEqual(await readings(),afterClaude)
+  await speak('Send.')
+  assert.deepEqual(await sent(),['My question.','Next question.'])
+  await panel.wait((doc,n)=>doc.defaultView.readings.length>n,afterClaude.length)
+  assert.deepEqual(await readings(),[...afterClaude,'Follow-up answer.'])
+  await panel.evaluate(doc=>doc.defaultView.finishReading())
+  await live()
+  await panel.click('autoListen')
+  // A genuine rejection keeps the transcript and prevents Send. A different
+  // edit must not be adopted, even after clearing the transcript.
+  await page.evaluate(()=>{window.delayEdit=false;window.rejectEdit=true})
+  for (const replacement of [false,true]) {
+    await page.evaluate(value=>window.replaceEdit=value,replacement)
+    await panel.fill('Unconfirmed edit')
+    await panel.click('insert')
+    await panel.wait(doc=>!doc.querySelector('#words').disabled && doc.querySelector('#status.error'))
+    assert.deepEqual(await panel.evaluate(doc=>[doc.querySelector('#words').value,doc.querySelector('#send').disabled]),['Unconfirmed edit',true])
+    assert.equal((await claudeBox.innerText()).trim(),replacement?'Unexpected text':'')
+    await panel.click('clear')
+  }
+  await panel.click('send')
+  await panel.wait(doc=>doc.querySelector('#status.error'))
+  assert.deepEqual(await sent(),['My question.','Next question.'])
+  await panel.mode('navigation')
+  await selected('navigation')
+  assert.equal(await savedMode(),'dictation')
+  await page.goto('https://claude.ai/new')
+  await panel.wait(doc=>doc.querySelector('#field').textContent==='Write your prompt to Claude')
+  await selected('chat')
+  await claudeBox.fill('First question.')
+  await panel.click('send')
+  await page.waitForURL('https://claude.ai/chat/new-id')
+  await panel.wait((doc,n)=>doc.defaultView.readings.length>n,afterClaude.length+1)
+  assert.deepEqual(await readings(),[...afterClaude,'Follow-up answer.','Quick reply.'])
+  await panel.evaluate(doc=>doc.defaultView.finishReading())
+  await page.goto('https://chatgpt.com.example/after-claude')
+  await selected('dictation')
+  console.log('Passed automatic Claude mode, isolated Send, streamed reply, history replay and mode restoration.')
 } finally {
   await context?.close()
   rmSync(dir,{recursive:true,force:true})

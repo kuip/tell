@@ -51,15 +51,15 @@ In HackMD, place the cursor on the Markdown side in Edit or Both mode. In Google
 
 ### Chat by voice
 
-Tell switches to **Chat** automatically when you open it on [ChatGPT](https://chatgpt.com/) or load ChatGPT with Tell open. You can override the mode on that page by voice or dropdown. Your preferred mode for other sites stays the same. On other chat sites, choose **Chat**. Tell looks for the message box. If needed, click it.
+Tell switches to **Chat** automatically on [ChatGPT](https://chatgpt.com/), [Claude](https://claude.ai/) and [Gemini](https://gemini.google.com/). You can override the mode on that page by voice or dropdown. Your preferred mode for other sites stays the same. On other chat sites, choose **Chat**. Tell looks for the message box. If needed, click it.
 
 With **Listen automatically** on, dictate one or more phrases, pausing after each. Check the draft, pause, say **“Send”** by itself, then pause again for about a second. Tell accepts both **“Send.”** and **“Send...”**. “Please send this” and “Hello, send” stay in the draft. With manual listening, stop after the pause. A preview, typed transcript or replacement that says “Send” cannot send the message.
 
-Tell activates a single enabled Send button associated with the message box. You can also click **Send** in Tell to submit the draft already in the chat box. The speaker beside the chat name reads the latest reply again. On supported pages, Tell reads new replies in a local voice even if you sent the prompt yourself. It pauses the microphone during playback and resumes automatic listening afterward. Press **Esc** to stop playback. Leave ChatGPT’s own Voice off when using Tell. The website receives your text through its usual composer.
+Tell activates a single enabled Send button associated with the message box. You can also click **Send** in Tell to submit the draft already in the chat box. The speaker beside the chat name reads the latest reply again. On supported pages, Tell reads new replies in a local voice even if you sent the prompt yourself. It pauses the microphone during playback and resumes automatic listening afterward. Press **Esc** to stop playback. Leave the website’s own voice mode off when using Tell. The website receives your text through its usual composer.
 
 If you update the extension while a conversation is open, save any draft and reload the page to reconnect Tell.
 
-The [chat adapter](extension/chat.js) recognizes ChatGPT-style author markers and common chat logs. It skips existing history and identified outgoing messages. Sites vary in how they mark message authors and streaming. Where a completion signal is missing, Tell waits for the text to settle. Check the draft and use the site’s controls if Tell cannot identify the composer or Send button.
+The [chat adapter](extension/chat.js) recognizes replies on ChatGPT, Claude and Gemini as well as common chat logs. It skips existing history and identified outgoing messages. Sites vary in how they mark message authors and streaming. Where a completion signal is missing, Tell waits for the text to settle. Check the draft and use the site’s controls if Tell cannot identify the composer or Send button.
 
 ### Word and phrase mappings
 
