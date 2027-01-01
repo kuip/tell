@@ -1,7 +1,8 @@
 import {fieldReader} from './reader.js'
 
-// Use the system voice even when there is no panel. An open panel handles
-// its own announcements so it can keep them out of the microphone.
+// An open panel handles its own announcements so it can keep them out of
+// the microphone. With it closed, read only on a click or Tab, never on
+// autofocus or a page script moving focus.
 const reader=fieldReader(chrome.tts,()=>{})
 let focusId
 function silence() {
@@ -43,7 +44,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       silence()
       focusId=message.id
       chrome.tabs.sendMessage(tabId,message,route).then(async handled=>{
-        if (!handled && message.autoRead && focusId===message.id) await reader.speak(message.field)
+        if (!handled && message.readWhenClosed && focusId===message.id) await reader.speak(message.field)
         reply(true)
       },()=>reply(false))
       return true

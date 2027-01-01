@@ -45,9 +45,9 @@ const names = new Intl.DisplayNames(['en'], {type:'language'})
 const mb = size => (size/1e6).toFixed(1)+' MB'
 const selected = () => packFor(language.value,engine.value)
 let target, page, phase='idle', undo=false, writing=false
-function request(action,value) {
-  const advance=action==='apply' && autoListen.checked
-  return chrome.tabs.sendMessage(tabId,{kind:'edit',action,value,id:target.id,advance},{documentId:target.owner})
+function request(action,value,dictated=false) {
+  const advance=action==='apply' && autoListen.checked && !target.dictation
+  return chrome.tabs.sendMessage(tabId,{kind:'edit',action,value,id:target.id,advance,dictated},{documentId:target.owner})
     .catch(()=>({error:'Select the field again.'}))
 }
 function status(text,error=false) {
@@ -55,7 +55,8 @@ function status(text,error=false) {
   el('status').classList.toggle('error',error)
 }
 function describe() {
-  status(mic.ready ? 'Model ready · Live preview' : mic.downloading ? 'Preparing speech model…' : 'Choose a model or download it again.')
+  // Download progress and any failure already have their own status row.
+  status(mic.ready ? 'Model ready · Live preview' : '')
 }
 let insertOnStop=false
 const labels={idle:'Start listening',loading:'Cancel loading',permission:'Cancel',live:'Stop listening',finishing:'Transcribing…'}
@@ -87,7 +88,7 @@ function update() {
 async function prompt(field,navigated=false) {
   if (!field || document.hidden || phase!=='idle') return
   let promptField=field
-  if (navigated==='back') {
+  if (navigated==='back' && !field.dictation) {
     const answer=await request('readValue')
     if (target!==field || document.hidden || phase!=='idle' || reader.active || writing) return
     if (answer?.currentValue===undefined) return status(answer?.error||'Select the field again.',true)
@@ -114,6 +115,8 @@ function changeTarget(next) {
   el('hint').textContent=next.choices ? 'Options: '+next.choices :
     next.type==='number' ? numberHint() :
     next.type==='email' ? 'Try “alex at example dot com”.' :
+    next.editor ? 'Dictate at the cursor. Use Undo in the editor to reverse an edit.' :
+    next.dictation ? 'Pause to insert at the cursor and keep listening. Stop to review.' :
     'With automatic listening on, pause to insert. Stop to review.'
   update()
   if (next.undone) status('Edit undone')
@@ -209,9 +212,9 @@ async function runCommand(command) {
     }
   }
 }
-async function apply(action) {
+async function apply(action,paused=false) {
   if (writing || !target) return
-  const value=action==='undo'?null:parse(target,words.value)
+  const value=action==='undo'?null:target.type==='textarea' ? words.value : parse(target,words.value)
   if (action!=='undo' && (value===null || value==='') && !target.choices) {
     if (autoListen.checked) {
       if (target.type==='number') return retryInvalid(numberHint())
@@ -223,13 +226,13 @@ async function apply(action) {
   const id=target.id
   writing=true
   update()
-  const answer=await request(action,value)
+  const answer=await request(action,value,paused && target.type==='textarea')
   if (target?.id!==id) return
   writing=false
   if (answer?.ok) {
     undo=answer.undo
-    if (undo) words.value=''
-    status(undo?'Inserted into '+target.label:'Edit undone')
+    if (action==='apply') words.value=''
+    status(action==='undo'?'Edit undone':(answer.sent?'Sent to ':'Inserted into ')+target.label)
   } else if (answer?.retry) {
     Object.assign(target,answer.retry)
     el('hint').textContent='Options: '+target.choices
@@ -239,6 +242,12 @@ async function apply(action) {
     retry(answer.error)
   } else status(answer?.error||'Select the field again.',true)
   update()
+  if (answer?.ok && paused && target.dictation && autoListen.checked && !document.hidden &&
+      !el('manage').open && document.activeElement!==url) {
+    const selection=await request('isFocused')
+    if (selection?.focused && target?.id===id && autoListen.checked && !words.value &&
+        !el('manage').open && document.activeElement!==url) start(false,false,true)
+  }
 }
 function retry(message) {
   const field=target
@@ -280,7 +289,8 @@ async function openSetup() {
     status('Could not open microphone setup. Try again.',true)
   }
 }
-async function start(forUrl=false,fromFocus=false) {
+let continuing=false
+async function start(forUrl=false,fromFocus=false,continueDictation=false) {
   if (checking || (!target && !forUrl && !page) || document.hidden || phase!=='idle' || writing) return
   address.cancel()
   reader.stop()
@@ -302,6 +312,7 @@ async function start(forUrl=false,fromFocus=false) {
       address.show('Preparing URL dictation…')
     }
     if (!field && !forUrl) page.postMessage({kind:'cancelFirst'})
+    continuing=continueDictation
     mic.start(engine.value,language.value,forUrl?'address':field?.type || 'command',autoListen.checked)
   } finally {
     if (checking===check) checking=null
@@ -364,16 +375,18 @@ const mic=speech({
       if (pausedAfterSpeech && autoListen.checked) return retry('Try “go to link 3” or “press button 2”.')
       return status('Say “go to link 3” or “press button 2”.')
     }
-    const command=navigationCommand(text)
+    const command=!target.dictation && navigationCommand(text)
     if (command) return navigate(command)
-    words.value=text
+    // Only app-managed editors hide the text around the cursor from Tell.
+    const join=continuing && ['code','docs'].includes(target.editor) && /^[\p{L}\p{N}]/u.test(text)
+    words.value=join ? ' '+text : text
     updateTranscript()
     if (!text.trim() && pausedAfterSpeech) {
       const hint=target.type==='number' ? numberHint() : target.choices ? 'Options: '+target.choices : 'Listening again.'
       return retry('I didn’t catch that. '+hint)
     }
     if (!text.trim()) return status('No speech detected. Try again.',true)
-    if (pausedAfterSpeech || insertOnStop || target.choices) apply('apply')
+    if (pausedAfterSpeech || insertOnStop || target.choices) apply('apply',pausedAfterSpeech)
     else status('Review the transcript, then press Insert text.')
   },
   fail(message) {
@@ -496,6 +509,8 @@ async function init() {
     if (message.kind==='suspend' && (reader.active || checking || phase!=='idle')) cancel()
     if (message.kind==='focus' && !document.hidden && message.follow && autoListen.checked &&
         !writing && !el('manage').open && (phase!=='idle' || !words.value)) {
+      // Moving the caret in this editor should not discard speech in flight.
+      if (target?.dictation && message.selected===target.id && phase!=='idle' && !urlSession) return
       chrome.tabs.sendMessage(tabId,{kind:'adopt',id:message.id},{documentId:message.owner}).catch(()=>{})
       return
     }

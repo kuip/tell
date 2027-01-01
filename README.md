@@ -21,7 +21,7 @@ The WASM binaries and WebGPU shaders ship with the site. The browser downloads t
 
 ## Chrome extension
 
-The [Chrome extension guide](docs/extension.html) includes installation steps and a practice form. While the panel is open, Tell adds a purple number beside editable inputs, textareas and native selects. The same seven engines, language options, live previews and model manager run in an iframe in [Chrome’s side panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel). Opening Tell narrows the webpage, including fixed headers and full-width forms. Closing it restores the available width. Chrome controls the side and width. To keep the form on the left, choose **Right** in [Settings → Appearance → Side panel](https://support.google.com/chrome/answer/13156494?hl=en).
+The [Chrome extension guide](docs/extension.html) includes installation steps and a practice form. While the panel is open, Tell adds a purple number beside editable inputs, textareas, rich-text editors and native selects. The same seven engines, language options, live previews and model manager run in an iframe in [Chrome’s side panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel). Opening Tell narrows the webpage, including fixed headers and full-width forms. Closing it restores the available width. Chrome controls the side and width. To keep the form on the left, choose **Right** in [Settings → Appearance → Side panel](https://support.google.com/chrome/answer/13156494?hl=en).
 
 1. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select [`extension/`](extension/). The folder includes the runtime and styles. For an existing installation, update the same directory and click **Reload** on Tell. See [Chrome’s installation guide](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked).
 2. Reload a form. Click Tell’s toolbar icon to show or hide the panel. With the panel open, click a field’s number to select it. You can also press **Alt+V** in a field to open Tell and select it. Tell preserves any text selection for replacement. If the site replaces the field while resizing, the panel stays open and asks you to select the field again.
@@ -32,6 +32,12 @@ The [Chrome extension guide](docs/extension.html) includes installation steps an
 7. For a checkbox, say “yes”, “checked” or “on” to select it and “no”, “unchecked” or “off” to clear it. A required checkbox must be checked to continue.
 8. **Clear** discards the transcript and stops any active recording. **Undo** reverses the last answer, including after an automatic move to the next field. **Escape** or switching fields cancels an unfinished recording.
 9. Say **“back”** to hear the previous field and its current value. A new answer replaces the entire value. Say **“skip”** to keep it and move forward. At either end of the form Tell stays on the current field.
+
+### Dictate at the cursor
+
+Click where the text should go or select the words to replace. Press **Alt+V** (**Option+V** on Mac). In editable text blocks and standalone textareas, **Listen automatically** inserts each phrase after a pause and starts listening again at the same cursor. Press **Esc** to stop. Textareas inside forms still advance with the form.
+
+In HackMD, place the cursor on the Markdown side in Edit or Both mode. In Google Docs, click inside the document in editing mode. Tell [sends plain text](extension/editors.js) to these editors through their paste handlers without changing the system clipboard. Check the first insertion in Google Docs, since Tell cannot verify the resulting document text. If the editor declines a paste, the transcript stays available to copy. Use the editor’s own **Undo** for rich text, HackMD and Google Docs.
 
 ### Navigate by voice
 
@@ -55,7 +61,7 @@ After the page loads, Tell focuses the first available field in tab order and re
 
 Open the gear in the Tell panel or choose **Extension options** in Chrome. Turn on **Auto-read fields on focus** to hear field labels and instructions as you click, Tab or Shift+Tab between supported controls. The **Auto-read** shortcut in the panel controls the same setting. Tell saves it locally and leaves it off on new installs.
 
-Auto-read works with the panel closed. A draft waiting for review stays with its field until you insert or clear it, or explicitly choose another field’s number or press **Alt+V**. Click the speaker beside the field name to read it on demand or stop playback. Tell pauses automatic reading during dictation.
+With the panel closed, Auto-read waits for a click or Tab. Loading a page or having a site focus a field stays silent. A draft waiting for review stays with its field until you insert or clear it, or explicitly choose another field’s number or press **Alt+V**. Click the speaker beside the field name to read it on demand or stop playback. Tell pauses automatic reading during dictation.
 
 Tell uses [Chrome’s text-to-speech API](https://developer.chrome.com/docs/extensions/reference/api/tts) with local system voices. It tries to match the field or page language. It reads the field label and linked help text (`aria-describedby` or `aria-description`), falling back to the title or placeholder. It reads the current value only when you say “back” or “previous field”. For lists it announces the available option labels. For dates and times it reads short lists of allowed values or describes the range and step. If no local voice is available, you can still dictate.
 
@@ -78,6 +84,8 @@ Edit shared styles and speech code in `docs/`. Run `npm run build:extension` wit
 Run `npm run test:extension` with [Playwright and Chromium](https://playwright.dev/docs/chrome-extensions) installed. The test loads `extension/` in a temporary browser profile and checks microphone setup and recovery, page resizing, graphics with image loading disabled, and form editing. Set `TELL_TEST_PACKS` as described below and `TELL_MIC_WAV` to a WAV recording of “Alice Smith” to include microphone playback and real local transcription. Set `TELL_EXTENSION_DIR` to test an extracted package.
 
 Run `npm run test:commands` with `TELL_TEST_PACKS` to check numbered controls and automatic listening on fresh and reopened panels. For a speech test, set either `TELL_LINK_WAV` to a recording of “go to link three” or `TELL_BUTTON_WAV` to a recording of “press button two”. The commands act on a local test page.
+
+Run `npm run test:editors` for cursor insertion, native undo, stale edits and a simulated Google Docs input frame. Set `TELL_CODEMIRROR` to a local `@hackmd/codemirror` package directory to exercise both CodeMirror 5 input modes. Set `TELL_TEST_PACKS` and `TELL_MIC_WAV` as above to check repeated dictation.
 
 ## Browser runtime comparison
 

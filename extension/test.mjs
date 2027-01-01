@@ -438,6 +438,27 @@ try {
   await child.locator('#child').click()
   await expectSpeech('Inside frame')
   assert.equal(await page.evaluate(()=>innerWidth),width)
+  // A page can focus an input before Tell loads or after its form appears.
+  // Neither is a request to speak while the panel is closed.
+  const beforeLoad=await spoken()
+  const landing=await context.newPage()
+  await landing.route('https://autofocus.example/',route=>route.fulfill({contentType:'text/html',body:`
+    <label>Search<input id="first" autofocus></label>
+    <label>Destination<input id="later"></label>
+    <script>document.querySelector('#first').focus()</script>`}))
+  await landing.goto('https://autofocus.example/')
+  await focused(landing.locator('#first'))
+  await landing.waitForTimeout(250)
+  assert.deepEqual(await spoken(),beforeLoad)
+  await landing.locator('#later').focus()
+  await focused(landing.locator('#later'))
+  await landing.waitForTimeout(250)
+  assert.deepEqual(await spoken(),beforeLoad)
+  await landing.locator('#later').click()
+  await expectSpeech('Destination')
+  await landing.keyboard.press('Shift+Tab')
+  await expectSpeech('Search')
+  await landing.close()
   const settings=await context.newPage()
   await settings.goto(new URL('settings.html',worker.url()).href)
   const savedToggle=settings.getByRole('switch')

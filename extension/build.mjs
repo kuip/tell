@@ -12,7 +12,7 @@ function include(src, dest) {
   cpSync(join(root,src),join(stage,dest),{recursive:true,filter:path=>!path.endsWith('/.DS_Store')})
 }
 try {
-  for (const file of ['manifest.json','icons','relay.js','fields.js','share.js','models.html','models.js','dock.html','panel.html','panel.css','panel.js','address.js','reader.js','settings.html','settings.js','permission.html','permission.js']) {
+  for (const file of ['manifest.json','icons','relay.js','editors.js','fields.js','share.js','models.html','models.js','dock.html','panel.html','panel.css','panel.js','address.js','reader.js','settings.html','settings.js','permission.html','permission.js']) {
     include('extension/'+file,file)
   }
   for (const file of runtimeFiles) {

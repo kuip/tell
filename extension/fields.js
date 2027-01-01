@@ -1,13 +1,20 @@
 (() => {
+  // The parent handles the Docs input frame alongside its visible editor.
+  if (tellEditors.inDocsFrame) return
+  const {selector:fieldSelector}=tellEditors
   const types = new Set(['text','search','email','url','tel','number','date','time','month','week','datetime-local','textarea','select-one','select-multiple','checkbox'])
   const hasSelection = new Set(['text','search','tel','url','textarea'])
   const token = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), n=>n.toString(16).padStart(8,'0')).join('')
   const send = data => chrome.runtime.sendMessage(data).catch(()=>({error:'Reload this page to reconnect Tell.'}))
   function eligible(field) {
-    return field.isConnected && types.has(field.type) && !field.readOnly && !field.matches(':disabled')
-      && !field.closest('[inert],[hidden],[aria-hidden="true"],[aria-disabled="true"],[aria-readonly="true"]')
-      && !/(?:password|one-time-code|cc-)/i.test(field.autocomplete)
-      && !/(?:password|passcode|one.?time.?code|\bpwd\b|\botp\b|\bcvv\b|\bcvc\b|card.?number)/i.test(field.name+' '+field.id)
+    const editor=tellEditors.kind(field)
+    const surface=editor==='docs' ? tellEditors.surface(field) : field
+    return field.isConnected && (types.has(field.type) || !!editor) && !field.readOnly && !field.matches(':disabled')
+      && (editor!=='docs' || (surface && !!tellEditors.docsInput(field)))
+      && !surface.closest('[inert],[hidden],[aria-hidden="true"],[aria-disabled="true"],[aria-readonly="true"]')
+      && !/(?:password|one-time-code|cc-)/i.test(field.getAttribute('autocomplete'))
+      && !/(?:password|passcode|one.?time.?code|\bpwd\b|\botp\b|\bcvv\b|\bcvc\b|card.?number)/i.test(
+        field.getAttribute('name')+' '+field.id+(editor?' '+field.getAttribute('aria-label'):''))
   }
   const clean = text => text?.trim().replace(/\s+/g,' ') || ''
   // A wrapping label can contain other controls or a textarea's initial text.
@@ -25,9 +32,13 @@
     return clean(ids.split(' ').map(id=>root.getElementById(id)).filter(Boolean).map(instruction).join(' '))
   }
   function label(field) {
+    const editor=tellEditors.kind(field)
+    if (editor==='docs') return 'Google Docs'
     return (referenced(field,'aria-labelledby') || clean(field.getAttribute('aria-label')) ||
       clean(Array.from(field.labels||[],instruction).join(' ')) || clean(field.placeholder) ||
-      clean(field.title) || clean(field.name) || (field.type==='checkbox'?'Checkbox':field.type==='textarea'?'Text area':'Text field')).slice(0,90)
+      clean(field.getAttribute('aria-placeholder')) ||
+      (editor==='code' && (location.hostname==='hackmd.io'?'HackMD':'Code editor')) ||
+      clean(field.title) || clean(field.name) || (editor?'Text editor':field.type==='checkbox'?'Checkbox':field.type==='textarea'?'Text area':'Text field')).slice(0,90)
   }
   function description(field,name) {
     const text=referenced(field,'aria-describedby') || clean(field.getAttribute('aria-description')) ||
@@ -111,6 +122,11 @@
 
   let active, panel, current
   let autoRead=false, focusTimer, focused, announced
+  // For a focused editor inside an iframe, Chrome reports the frame as
+  // activeElement but only the input in its document matches :focus.
+  function hasFocus(field) {
+    return field && field.getRootNode().activeElement===field
+  }
   function stopAnnouncement() {
     clearTimeout(focusTimer)
     if (announced) send({kind:'stopFocus',id:announced})
@@ -120,12 +136,16 @@
     stopAnnouncement()
     focused=field
     if (!field || (!autoRead && (!follow || (window===top && !panel)))) return
+    // A layout shift can redirect the click after a press focused the
+    // field. Allow that press to request speech, never microphone access.
+    const readWhenClosed=autoRead && !panel && (follow || pressed===field)
     // Skip fields passed over quickly while tabbing through a form.
     focusTimer=setTimeout(()=>{
-      if ((!autoRead && !follow) || document.hidden || !field.matches(':focus') ||
+      if ((!autoRead && !follow) || document.hidden || !hasFocus(field) ||
           !eligible(field) || !visible(field)) return
       announced=token()
-      send({kind:'focus',id:announced,field:promptFor(field),follow,autoRead})
+      const selected=active?.field===field ? active.id : undefined
+      send({kind:'focus',id:announced,field:promptFor(field),follow,readWhenClosed,selected})
     },75)
   }
   chrome.storage.local.onChanged.addListener(changes=>{
@@ -138,24 +158,28 @@
     if (autoRead && document.hasFocus()) {
       let field=document.activeElement
       while (field?.shadowRoot?.activeElement) field=field.shadowRoot.activeElement
-      if (field?.matches('input,textarea,select')) announce(field)
+      if (field?.matches(fieldSelector)) announce(field)
     }
   })
   function pick(field,{follow=false,previous=null,undone=false,navigated=false}={}) {
     if (!eligible(field)) return
     const move=previous || undone || navigated
-    field.focus({preventScroll:!move})
-    if (!eligible(field) || (move && field.getRootNode().activeElement!==field)) return
+    // Refocusing a frame discards its nested editor's selection.
+    if (!hasFocus(field)) field.focus({preventScroll:!move})
+    if (!eligible(field) || (move && !hasFocus(field))) return
     // The panel announces explicit picks. Suppress the matching focus event.
     stopAnnouncement()
     focused=field
     const id = token()
     const type = field.type
-    const range = hasSelection.has(type) ? [field.selectionStart,field.selectionEnd] : null
+    const editor=tellEditors.capture(field)
+    const dictation=!!editor || (type==='textarea' && !field.form)
+    const range = !editor && hasSelection.has(type) ? [field.selectionStart,field.selectionEnd] : null
     const prompt=promptFor(field)
-    active = {id,field,type,range,expected:stateOf(field),options:prompt.options,previous,
-      replace:navigated==='back',openingUntil:performance.now()+500}
-    send({kind:follow?'follow':'pick',target:{id,type,...prompt,min:field.min,max:field.max,advanced:!!previous,undone,navigated}})
+    active = {id,field,type,editor,range,expected:editor?undefined:stateOf(field),options:prompt.options,previous,
+      replace:!dictation && navigated==='back',openingUntil:performance.now()+500}
+    send({kind:follow?'follow':'pick',target:{id,type:editor?'textarea':type,dictation,editor:editor?.mode,
+      ...prompt,min:field.min,max:field.max,advanced:!!previous,undone,navigated}})
     refresh()
     return true
   }
@@ -164,7 +188,7 @@
     // Re-read the live form after its change handlers have shown or hidden fields.
     const fields=field.form ? field.form.elements : field.getRootNode().querySelectorAll('input,textarea,select')
     const list=[...fields].filter(f=>f===field || (f.form===field.form && f.tabIndex>=0 &&
-      f.matches('input,textarea,select') && eligible(f) && visible(f)))
+      f.matches('input,textarea,select') && !tellEditors.kind(f) && eligible(f) && visible(f)))
     list.sort((a,b)=>order(a)-order(b))
     const index=list.indexOf(field)
     return index<0 ? null : list[index+step]
@@ -196,11 +220,11 @@
 
   // Preserve the user's selection even after focus moves into the iframe.
   // Only the local isolated script keeps a copy of the original value.
-  function edit({id,action,value,advance}) {
+  function edit({id,action,value,advance,dictated}) {
     if (!active || active.id!==id) return {error:'Select the field again.'}
     if (action==='isFocused') {
       const {field}=active
-      return {focused:field.getRootNode().activeElement===field && eligible(field) && visible(field)}
+      return {focused:hasFocus(field) && eligible(field) && visible(field)}
     }
     if (action==='skip' || action==='back') {
       const {field,type}=active
@@ -217,6 +241,11 @@
     }
     const restore = action==='undo'
     const entry=restore && active.previous ? active.previous : active
+    if (entry.editor) {
+      const allowed=()=>entry===active && eligible(entry.field) && visible(entry.field)
+      if (action!=='apply' || !allowed()) return {error:'Select the editor again.'}
+      return tellEditors.insert(entry.field,entry.editor,value,dictated,allowed)
+    }
     const {field,type,expected,range,undo} = entry
     if (!eligible(field) || field.type!==type || !visible(field) || !unchanged(field,expected)) {
       return {error:'The field changed. Select it again before inserting.'}
@@ -231,10 +260,17 @@
     let next = restore ? undo.value : value
     let caret
     if (!restore && range) {
+      // A selectionchange can still be queued when the user presses Insert.
+      if (type==='textarea' && hasFocus(field)) {
+        range[0]=field.selectionStart
+        range[1]=field.selectionEnd
+      }
       const [start,end] = entry.replace ? [0,expected.length] : range
-      const gap = start===expected.length && /\S$/.test(expected) && !['url','tel'].includes(type) ? ' ' : ''
-      caret = start + gap.length + value.length
-      next = expected.slice(0,start) + gap + value + expected.slice(end)
+      if (dictated && start===end) value=tellEditors.spaced(value,expected,start)
+      else if (start===expected.length && /\S$/.test(expected) && !/^\s/.test(value) &&
+          !['url','tel','textarea'].includes(type)) value=' '+value
+      caret = start + value.length
+      next = expected.slice(0,start) + value + expected.slice(end)
     }
     if (type==='checkbox') {
       if (!restore && (typeof value!=='boolean' || (field.required && !value))) return {retry:choices(field)}
@@ -348,7 +384,8 @@
   }
   const byTab=(a,b)=>order(a)-order(b) || byPosition(a,b)
   function fieldsInOrder() {
-    return [...controls.keys()].filter(f=>f.tabIndex>=0 && eligible(f) && visible(f)).sort(byTab)
+    return [...controls.keys()].filter(f=>(f.tabIndex>=0 || (!f.hasAttribute('tabindex') && f.isContentEditable)) &&
+      eligible(f) && visible(f)).sort(byTab)
   }
   function items() {
     const lists={field:fieldsInOrder(),link:[],button:[]}
@@ -368,16 +405,17 @@
     const lists=items()
     for (const [kind,nodes] of Object.entries(lists)) {
       nodes.forEach((node,i)=>{
-        const rect=node.getClientRects()[0]
+        const surface=kind==='field' ? tellEditors.surface(node) : node
+        const rect=surface.getClientRects()[0]
         if (!rect.width || !rect.height || rect.bottom<=0 || rect.top>=innerHeight ||
             rect.right<=0 || rect.left>=innerWidth) return
         if (kind==='field' && (rect.width<8 || rect.height<8)) return
         const x=Math.max(1,rect.left), y=Math.max(1,rect.top)
         // The top-left corner of a round or pill-shaped button can be empty.
-        const tree=node.getRootNode()
+        const tree=surface.getRootNode()
         const hit=kind==='button' ? tree.elementFromPoint((x+Math.min(rect.right,innerWidth))/2,(y+Math.min(rect.bottom,innerHeight))/2)
           : tree.elementFromPoint(x+Math.min(4,rect.width/2),y+Math.min(8,rect.height/2))
-        if (!node.contains(hit)) return
+        if (!surface.contains(hit)) return
         const width=19+Math.max(0,String(i+1).length-2)*7
         let left=Math.max(1,Math.min(innerWidth-width,x-width-(kind==='link'?2:0)))
         let top=Math.max(1,y-(x<width ? 15 : 5))
@@ -523,13 +561,13 @@
       release()
     })
     if (current) port.postMessage({kind:'target',target:current})
-    else if (focused && focused.matches(':focus') && eligible(focused)) announce(focused,true)
+    else if (hasFocus(focused) && eligible(focused)) announce(focused,true)
     else port.postMessage({kind:'noSelection'})
   })
   chrome.runtime.onMessage.addListener((m,sender,reply)=>{
     if (sender.id!==chrome.runtime.id) return
     if (m.kind==='adopt' && sender.url===panelUrl) {
-      if (m.id===announced && focused?.matches(':focus') && !document.hidden && visible(focused)) {
+      if (m.id===announced && hasFocus(focused) && !document.hidden && visible(focused)) {
         pick(focused,{follow:true})
         refresh()
       }
@@ -566,6 +604,8 @@
   })
 
   function visible(field) {
+    field=tellEditors.surface(field)
+    if (!field) return false
     const css = getComputedStyle(field)
     return field.getClientRects().length && field.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) && css.visibility==='visible' && css.opacity!=='0' &&
       css.pointerEvents!=='none' && css.webkitTextSecurity==='none'
@@ -607,6 +647,7 @@
   const resize = new ResizeObserver(refresh)
   function add(field) {
     if (controls.has(field)) return
+    if (tellEditors.kind(field)==='docs') tellEditors.watchFrame(field,e=>keydown(e,field))
     const b = document.createElement('button')
     b.type='button'
     b.tabIndex=-1 // Keep Tab in the form. Alt+V opens Tell from the field.
@@ -632,8 +673,8 @@
   }
   function scan(node) {
     if (node===host || !node.querySelectorAll) return
-    if (node.matches?.('input,textarea,select')) add(node)
-    for (const field of node.querySelectorAll('input,textarea,select')) add(field)
+    if (node.matches?.(fieldSelector)) add(node)
+    for (const field of node.querySelectorAll(fieldSelector)) add(field)
     if (node.shadowRoot) watch(node.shadowRoot)
     for (const el of node.querySelectorAll('*')) if (el.shadowRoot) watch(el.shadowRoot)
   }
@@ -645,12 +686,15 @@
     const changes = new MutationObserver(records=>{
       for (const record of records) {
         for (const node of record.addedNodes) scan(node)
+        if (record.attributeName==='contenteditable' && record.target.hasAttribute('contenteditable')) add(record.target)
+        if (record.attributeName==='class' && record.target instanceof HTMLIFrameElement &&
+            tellEditors.kind(record.target)==='docs') add(record.target)
         if (record.type==='childList' || ['href','role','type'].includes(record.attributeName)) actions=null
       }
       refresh()
     })
     changes.observe(tree,{subtree:true,childList:true,attributes:true,attributeFilter:[
-      'href','role','tabindex','type','style','class','disabled','readonly','hidden','inert','autocomplete','aria-hidden','aria-disabled','aria-readonly'
+      'href','role','tabindex','type','contenteditable','style','class','disabled','readonly','hidden','inert','autocomplete','aria-hidden','aria-disabled','aria-readonly'
     ]})
     tree.addEventListener('scroll',refresh,true)
     scan(tree)
@@ -666,23 +710,22 @@
     if (!e.isTrusted || e.button!==0) return
     cancelFirst()
     const field=e.composedPath()[0]
+    pressed=field
+    setTimeout(()=>{pressed=null},0)
     // Opening the native menu can delay click until an option is picked.
-    if (field instanceof HTMLSelectElement) {
-      pressed=field
-      if (field.matches(':focus')) announce(field,true)
-      setTimeout(()=>{pressed=null},0)
-    }
+    if (field instanceof HTMLSelectElement && field.matches(':focus')) announce(field,true)
   },true)
   document.addEventListener('click',e=>{
-    const field=e.composedPath()[0]
-    if (e.isTrusted && field.matches?.('input:focus,textarea:focus') && eligible(field)) announce(field,true)
+    if (!e.isTrusted) return
+    const field=tellEditors.clicked(e.composedPath()[0])
+    if (hasFocus(field) && !(field instanceof HTMLSelectElement) && eligible(field)) announce(field,true)
   },true)
   document.addEventListener('focusin',e=>{
     const field=e.composedPath()[0]
-    if (!e.isTrusted || !field.matches?.('input,textarea,select')) return
+    if (!e.isTrusted || !field.matches?.(fieldSelector)) return
     add(field)
     refresh()
-    if (field!==focused) announce(field,tabbing || pressed===field)
+    if (field!==focused) announce(field,tabbing || (field instanceof HTMLSelectElement && pressed===field))
     if (!eligible(field)) send({kind:'suspend'})
   },true)
   document.addEventListener('focusout',e=>{
@@ -693,11 +736,15 @@
   })
   document.addEventListener('selectionchange',()=>{
     const field=active?.field
+    if (active?.editor?.mode==='rich' && field.matches(':focus')) {
+      const range=tellEditors.caret(field)
+      if (range) active.editor.range=range
+    }
     if (field && active.range && field.matches(':focus') && field.value===active.expected) {
       active.range=[field.selectionStart,field.selectionEnd]
     }
   })
-  document.addEventListener('keydown',e=>{
+  function keydown(e,field) {
     if (!e.isTrusted || e.repeat) return
     cancelFirst()
     if (e.key==='Tab') {
@@ -708,13 +755,15 @@
       if (panel || active) send({kind:'escape'})
       else stopAnnouncement()
     }
-    const field=e.composedPath()[0]
-    if (e.altKey && e.code==='KeyV' && field.matches?.('input,textarea,select') && eligible(field)) {
+    // Leave modified shortcuts such as HackMD's Ctrl+Alt+V to the editor.
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code==='KeyV' &&
+        field.matches?.(fieldSelector) && eligible(field)) {
       e.preventDefault()
       pick(field)
       refresh()
     }
-  },true)
+  }
+  document.addEventListener('keydown',e=>keydown(e,e.composedPath()[0]),true)
   window.addEventListener('pagehide',()=>{
     hideNumbers()
     cancelFirst()

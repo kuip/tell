@@ -17,11 +17,13 @@ header {background:var(--header)}
 main {padding:20px 21px 16px;overflow:hidden}
 h1 {font-size:25px;margin:3px 0 0;line-height:1.25;overflow-wrap:anywhere;letter-spacing:-.03em}
 .caption,.hint,footer span {font-size:13px;color:var(--muted)}
-.stage {height:138px;min-height:0;margin:4px -22px}
-#record {height:72px;width:72px}
-#record svg {height:33px;width:33px}
+.stage {height:69px;min-height:0;margin:5px -22px}
+#record {height:50px;width:50px;box-shadow:0 4px 11px #5126c942,0 0 0 4px var(--ring),0 0 0 calc(8px + var(--glow)*.2) var(--outer-ring)}
+#record svg {height:25px;width:25px}
+#record.stop span {width:18px;height:18px;border-radius:4px}
 .action {font-size:17px}
 .status {margin:5px 0 17px;min-height:19px}
+.status:empty {display:none}
 #permission {display:flex;margin:-8px auto 14px}
 .config {grid-template-columns:1.1fr 1fr;gap:10px;padding-top:17px}
 .config label::after {right:12px;bottom:18px}
@@ -50,12 +52,15 @@ footer button {font-size:13px}
 dialog {padding:18px;max-height:90vh}
 #files {overflow-wrap:anywhere}
 @media(max-width:310px){.config{grid-template-columns:1fr}footer span{display:none}}
-@media(max-height:660px){.stage {height:110px}main{padding-top:10px}#record{width:60px;height:60px}textarea{height:85px}}
+@media(max-height:660px) {
+  .stage {height:55px;margin-block:7px}
+  #record {width:44px;height:44px}
+}
 @media(min-width:450px) {
   main {padding:26px 28px 20px}
   header,footer {padding:14px 28px}
-  .stage {height:165px;margin:5px -29px}
-  #record {width:84px;height:84px}
+  .stage {height:82.5px;margin:5px -29px}
+  #record {width:60px;height:60px}
   .config {gap:16px}
   select {font-size:15px}
   textarea {min-height:124px}
@@ -69,3 +74,23 @@ dialog {padding:18px;max-height:90vh}
 .key b {background:#5839d9;min-width:19px;border-radius:6px;color:white;text-align:center;font:700 11px/18px system-ui,sans-serif}
 .key span:nth-child(2) b {background:#007568}
 .key span:nth-child(3) b {background:#a24b04}
+
+/* Keep the controls in reach on shorter screens. Leave room to scroll
+   for a long field name, a validation message or a resized transcript. */
+@media(max-height:910px) {
+  :root {--gap:clamp(3px,5vh - 30px,16px)}
+  header,footer,main {padding-block:var(--gap)}
+  .auto.listen,.key {margin-top:min(10px,var(--gap))}
+  .status {margin:2px 0 var(--gap)}
+  .model-transfer,#permission {margin-block:0 var(--gap)}
+  .model-transfer .row {flex-wrap:nowrap}
+  #transfer {overflow-wrap:anywhere}
+  #download {flex:none}
+  .config {padding-top:var(--gap)}
+  select,#url {margin-top:min(7px,var(--gap))}
+  .transcript {margin-top:var(--gap)}
+  textarea {height:clamp(60px,25vh - 110px,109px);min-height:60px;padding-block:7px;margin:0 0 min(10px,var(--gap))}
+  #insert {padding-block:clamp(6px,var(--gap),10px)}
+  .hint {margin-block:var(--gap)}
+  .address {margin-top:var(--gap);padding-top:var(--gap)}
+}
